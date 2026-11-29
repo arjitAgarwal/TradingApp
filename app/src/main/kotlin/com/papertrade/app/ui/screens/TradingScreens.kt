@@ -222,7 +222,8 @@ fun PositionsScreen(vm: AppVM, nav: Nav) {
         Column(Modifier.fillMaxWidth().background(tint).clickable { breakdown = !breakdown }.padding(start = 10.25.dp, end = 14.dp).testTag("positions_total_bar")) {
             if (breakdown) Column(Modifier.padding(start = 6.dp, end = 2.dp, top = 8.dp)) { StatRow("Realised today", Fmt.signed(total - unrealised)); StatRow("Unrealised", Fmt.signed(unrealised)) }
             Row(Modifier.height(40.5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.CheckCircle, null, Modifier.size(19.5.dp), tint = AssetGain); Spacer(Modifier.width(1.75.dp))
+                // The tick turns red on a loss, like the card P&L.
+                Icon(Icons.Filled.CheckCircle, null, Modifier.size(19.5.dp).testTag("positions_total_tick"), tint = if (total.signum() < 0) AssetLoss else AssetGain); Spacer(Modifier.width(1.75.dp))
                 Text("Total", fontSize = 14.sp, lineHeight = 20.sp, color = titleInk(), modifier = Modifier.weight(1f).offset(y = (-0.2).dp))
                 // "+ ₹10,63,365.00": a space after the sign here, unlike the cards. The bar's tint shows profit or loss.
                 Text((when (total.signum()) { 1 -> "+ "; -1 -> "- "; else -> "" }) + Fmt.rupee(total.abs()), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = titleInk(), modifier = Modifier.offset(y = (-0.2).dp).testTag("positions_total"))
