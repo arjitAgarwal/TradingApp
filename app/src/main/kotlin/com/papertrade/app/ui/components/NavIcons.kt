@@ -160,15 +160,15 @@ object NavIcons {
     }
 
     /**
-     * A shield whose top dips inward to a peak in the middle; its right side stops halfway down, leaving room for a ↗
-     * arrow at the lower right.
+     * A shield whose top dips inward to a peak in the middle; its right side stops above halfway, and a separate 45° ↗
+     * arrow, its head in line with that side, fills the lower right with a clear gap from the shield's bottom tip.
      */
     val secureExit = icon("SecureExit") {
         line(1.6f) {
-            moveTo(20.2f, 12.6f); lineTo(20.2f, 6.2f); curveTo(17.2f, 6.2f, 14.4f, 5f, 12f, 3f); curveTo(9.6f, 5f, 6.8f, 6.2f, 3.6f, 6.2f)
-            lineTo(3.6f, 10.6f); curveTo(3.6f, 15.6f, 7.2f, 19.6f, 12f, 21.4f)
+            moveTo(20.2f, 12.2f); lineTo(20.2f, 6.2f); curveTo(17.2f, 6.2f, 14.4f, 5f, 12f, 3f); curveTo(9.6f, 5f, 6.8f, 6.2f, 3.6f, 6.2f)
+            lineTo(3.6f, 9.4f); curveTo(3.6f, 13.6f, 6f, 19.6f, 12f, 21.4f)
         }
-        line(1.6f) { moveTo(13.6f, 21.2f); lineTo(19.4f, 15.6f); moveTo(15f, 15.6f); lineTo(19.4f, 15.6f); lineTo(19.4f, 20f) }
+        line(1.6f) { moveTo(15.2f, 20.7f); lineTo(20.2f, 15.7f); moveTo(15.6f, 15.7f); lineTo(20.2f, 15.7f); lineTo(20.2f, 20.3f) }
     }
 
     /** A rounded square with a ↗ arrow, with a second square showing behind it at the top left. */
