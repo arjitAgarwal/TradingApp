@@ -39,14 +39,18 @@ class QuoteHub(
     val foreground = MutableStateFlow(true)
     fun subscribe(owner: String, symbols: Set<String>) = subs.update { it + (owner to symbols) }
     fun unsubscribe(owner: String) = subs.update { it - owner }
+    /** Live prices waiting to be saved: the newest per symbol, written to the cache every [CACHE_EVERY_MS] instead of on each tick. */
+    private val saver = QuoteSaver { q -> runCatching { cache.upsertQuotes(q.map { it.toCacheEntity() }) } }
 
     init {
         scope.launch {
             settings.map { it.dataMode to it.liveSource }.distinctUntilChanged().collect { (mode, source) ->
                 _provider.value = providerFor(mode, source)
+                saver.flush() // so the reload below has the prices of the last few seconds too
                 _latest.value = if (mode == DataMode.LIVE_PROVIDER) cache.quotesNow().associate { it.symbol to it.toCachedQuote() } else emptyMap()
             }
         }
+        scope.launch { saver.run(CACHE_EVERY_MS) }
         scope.launch {
             // Short grace period before pausing, so a rotation or quick app switch doesn't restart polling.
             val visible = foreground.debounce { if (it) 0L else 10_000L }.distinctUntilChanged()
@@ -57,9 +61,24 @@ class QuoteHub(
                 .flatMapLatest { (p, symbols, v) -> if (v) p.quoteStream(symbols.toSet()) else emptyFlow() }
                 .collect { q ->
                     _latest.update { it + (q.symbol to q) }
-                    if (q.source != QuoteSource.DEMO) runCatching { cache.upsertQuotes(listOf(q.toCacheEntity())) }
+                    if (q.source != QuoteSource.DEMO) saver.offer(q)
                     runCatching { repo.onQuote(q) }
                 }
         }
     }
+}
+
+/** How often live prices are saved for offline use and restarts (a failed broker login keeps showing them). */
+const val CACHE_EVERY_MS = 10_000L
+
+/**
+ * Keeps the newest quote per symbol and hands them to [save] in one batch per [flush], so a fast feed costs one database
+ * write every few seconds instead of one per tick. A quote offered during a flush waits for the next one.
+ */
+class QuoteSaver(private val save: suspend (List<MarketQuote>) -> Unit) {
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, MarketQuote>()
+    fun offer(q: MarketQuote) { pending[q.symbol] = q }
+    suspend fun flush() { val batch = pending.keys.mapNotNull { pending.remove(it) }; if (batch.isNotEmpty()) save(batch) }
+    /** Flushes every [everyMs] until cancelled. */
+    suspend fun run(everyMs: Long) { while (true) { kotlinx.coroutines.delay(everyMs); flush() } }
 }

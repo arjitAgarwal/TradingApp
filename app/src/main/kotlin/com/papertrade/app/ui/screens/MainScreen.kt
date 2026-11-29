@@ -114,8 +114,9 @@ fun MainScreen(vm: AppVM, nav: Nav) {
     val openAccount = { section = Section.ACCOUNT; searching = false; query = "" }
     val settings by vm.settings.collectAsState(); val feed by vm.feed.collectAsState()
     val fyersAuth by vm.fyersAuth.collectAsState(); val upstoxAuth by vm.upstoxAuth.collectAsState()
-    val upstox = settings.liveSource == LiveSource.UPSTOX
-    val auth = if (upstox) upstoxAuth else fyersAuth; val broker = settings.liveSource.displayName
+    val auth = if (settings.liveSource == LiveSource.UPSTOX) upstoxAuth else fyersAuth
+    // A failed broker login is told only on ACCOUNT, above that broker's card; meanwhile prices are the last saved ones.
+    val loginFailed = settings.dataMode == DataMode.LIVE_PROVIDER && auth != LoginState.READY
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
     Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = {
@@ -130,11 +131,7 @@ fun MainScreen(vm: AppVM, nav: Nav) {
             else if (section != Section.ACCOUNT) SearchBar(searching, query, { query = it }, onOpen = { searching = true }, onClose = { searching = false; query = "" })
             // Portfolio opens straight on its own header and Account on its heading, as in the references.
             if (!searching && section != Section.PORTFOLIO && section != Section.ACCOUNT) { IndexCards(vm, nav.index); HorizontalDivider() }
-            if (settings.dataMode == DataMode.LIVE_PROVIDER && auth != LoginState.READY) Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth().clickable { if (auth != LoginState.NEEDS_LOGIN) openAccount() else if (upstox) nav.upstoxLogin() else nav.fyersLogin() }.testTag("fyers_login_banner")) {
-                Text(if (auth == LoginState.NEEDS_LOGIN) "$broker login needed for live prices. Tap here to log in." else "$broker is not set up yet. Tap to open settings.",
-                    color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(12.dp))
-            }
-            if (feed.state != FeedState.CONNECTED) Text(feedMessage(feed.state, feed.message), color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            if (feed.state != FeedState.CONNECTED && feed.state != FeedState.NOT_CONFIGURED && !loginFailed) Text(feedMessage(feed.state, feed.message), color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
     }, bottomBar = { BottomBar(section) { section = it; searching = false; query = "" } }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
@@ -684,12 +681,12 @@ private fun RowScope.BottomItem(label: String, icon: androidx.compose.ui.graphic
     }
 }
 
+/** The line under the header while live data has trouble. Login trouble (NOT_CONFIGURED) is told on ACCOUNT instead. */
 private fun feedMessage(s: FeedState, m: String?) = when (s) {
-    FeedState.NOT_CONFIGURED -> "Live data not configured: ${m ?: "add credentials in Account → Settings"}"
+    FeedState.NOT_CONFIGURED, FeedState.CONNECTED -> ""
     FeedState.OFFLINE -> "Offline — showing saved prices with their original timestamps. ${m ?: ""}"
     FeedState.RECONNECTING -> "Reconnecting… ${m ?: ""}"
     FeedState.ERROR -> "Data error: ${m ?: ""}"
-    FeedState.CONNECTED -> ""
 }
 
 class Nav(val index: (Underlying) -> Unit, val stock: (String) -> Unit, val chain: (Underlying) -> Unit, val futures: (Underlying) -> Unit,
