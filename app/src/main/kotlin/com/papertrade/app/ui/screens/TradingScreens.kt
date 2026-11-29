@@ -843,6 +843,15 @@ internal fun AccountSettings(vm: AppVM, nav: Nav) {
         uri?.let { vm.import(ctx.contentResolver.openInputStream(it)?.bufferedReader()?.readText() ?: "") } }
     @Composable fun Card(modifier: Modifier, content: @Composable () -> Unit) =
         Box(modifier.clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surface).padding(4.dp)) { content() }
+    // The broker in use whose login failed says so here, above its card, rather than over the trading screens.
+    fun loginFailed(s: LiveSource, a: LoginState) = settings.dataMode == DataMode.LIVE_PROVIDER && settings.liveSource == s && a != LoginState.READY
+    @Composable fun LoginError(s: LiveSource, a: LoginState, onLogin: () -> Unit) =
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.errorContainer).clickable(enabled = a == LoginState.NEEDS_LOGIN, onClick = onLogin)
+            .padding(16.dp).testTag("${s.name.lowercase()}_login_error"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (a == LoginState.NEEDS_LOGIN) "${s.displayName} login needed for live prices. Tap here to log in." else "${s.displayName} is not set up yet, so there are no live prices. See Setup below.",
+                color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.SemiBold)
+            Text("Until then, the app shows the last saved prices.", color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 12.sp)
+        }
     Column(Modifier.fillMaxWidth().testTag("account_settings"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
                 Text("Virtual wallet (simulation only)", fontWeight = FontWeight.SemiBold)
@@ -875,6 +884,7 @@ internal fun AccountSettings(vm: AppVM, nav: Nav) {
                 }
                 Text(if (choice == null) "Synthetic prices, no login needed." else "Real prices from ${choice.displayName}. Trades are still simulated.", fontSize = 12.sp)
             } }
+            if (loginFailed(LiveSource.FYERS, auth)) LoginError(LiveSource.FYERS, auth, nav.fyersLogin)
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BrokerLogin("FYERS", auth, when (auth) {
                     LoginState.READY -> "Logged in. Renews itself every day" + (vm.fyersLoginValidUntil()?.let { "; next login needed around ${Fmt.time(it)}" } ?: "") + "."
@@ -891,6 +901,7 @@ internal fun AccountSettings(vm: AppVM, nav: Nav) {
                     else "Free Standard plan: 5,000 requests a day, so the app streams prices and only falls back to updates every 3 seconds. Turn on only if the account has Prime.",
                     fontSize = 12.sp)
             } }
+            if (loginFailed(LiveSource.UPSTOX, upstoxAuth)) LoginError(LiveSource.UPSTOX, upstoxAuth, nav.upstoxLogin)
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BrokerLogin("Upstox", upstoxAuth, when (upstoxAuth) {
                     LoginState.READY -> "Logged in until ${vm.upstoxLoginValidUntil()?.let { Fmt.time(it) } ?: "3:30 AM"}. Upstox needs a fresh login every day."
