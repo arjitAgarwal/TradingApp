@@ -478,15 +478,27 @@ private fun Pill(icon: @Composable () -> Unit, label: String, onClick: () -> Uni
     }
 }
 
-/** An outline five-point star with a small plus at its lower right; solid, without the plus, once the stock is in the watchlist. */
+/** The watchlist mark from the reference, fitted to it at 2 px/dp: a rounded outline star left open at its lower right, where a small plus sits.
+ *  Once the stock is in the watchlist the same star is drawn whole and solid, without the plus. */
 @Composable
-private fun StarPlus(filled: Boolean) = Canvas(Modifier.size(14.dp)) {
-    val sw = 1.2.dp.toPx(); val cx = size.width * 0.44f; val cy = size.height * 0.5f; val ro = size.width * 0.42f; val ri = ro * 0.45f
-    val star = Path().apply { for (k in 0 until 10) { val r = if (k % 2 == 0) ro else ri; val a = Math.toRadians(-90.0 + k * 36); val x = cx + (r * Math.cos(a)).toFloat(); val y = cy + (r * Math.sin(a)).toFloat(); if (k == 0) moveTo(x, y) else lineTo(x, y) }; close() }
-    if (filled) drawPath(star, Accent) else {
-        drawPath(star, Accent, style = Stroke(sw, join = StrokeJoin.Round))
-        val px = size.width * 0.80f; val py = size.height * 0.80f; val h = size.width * 0.17f
-        drawLine(Accent, Offset(px - h, py), Offset(px + h, py), sw, cap = StrokeCap.Round); drawLine(Accent, Offset(px, py - h), Offset(px, py + h), sw, cap = StrokeCap.Round)
+private fun StarPlus(filled: Boolean) = Canvas(Modifier.size(16.dp)) {
+    val u = 1.dp.toPx(); val sw = 1.1f * u
+    fun o(x: Float, y: Float) = Offset(x * u, y * u)
+    val apex = o(8f, 1.25f); val uli = o(5.68f, 4.97f); val uri = o(10.32f, 4.97f); val lt = o(1.33f, 6.07f); val rt = o(14.67f, 6.07f)
+    val lli = o(4.18f, 9.5f); val lri = o(11.82f, 9.5f); val bl = o(3.9f, 13.94f); val br = o(12.1f, 13.94f); val ib = o(8f, 12.1f)
+    // A rounded point: run to 1.5 dp before the corner, then curve round it to 1.5 dp after.
+    fun Path.tip(from: Offset, v: Offset, to: Offset) {
+        val d = 1.5f * u; val a = v + (from - v) * (d / (from - v).getDistance()); val b = v + (to - v) * (d / (to - v).getDistance()); lineTo(a.x, a.y); quadraticTo(v.x, v.y, b.x, b.y)
+    }
+    if (filled) {
+        val star = Path().apply { moveTo(uli.x, uli.y); tip(uli, apex, uri); lineTo(uri.x, uri.y); tip(uri, rt, lri); lineTo(lri.x, lri.y); tip(lri, br, ib); lineTo(ib.x, ib.y); tip(ib, bl, lli); lineTo(lli.x, lli.y); tip(lli, lt, uli); close() }
+        drawPath(star, Accent); drawPath(star, Accent, style = Stroke(sw, join = StrokeJoin.Round))
+    } else {
+        val start = bl + (ib - bl) * 0.856f; val end = rt + (lri - rt) * 0.43f
+        drawPath(Path().apply { moveTo(start.x, start.y); tip(start, bl, lli); lineTo(lli.x, lli.y); tip(lli, lt, uli); lineTo(uli.x, uli.y); tip(uli, apex, uri); lineTo(uri.x, uri.y); tip(uri, rt, end); lineTo(end.x, end.y) },
+            Accent, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val c = o(11.35f, 11.1f); val h = 1.8f * u
+        drawLine(Accent, Offset(c.x - h, c.y), Offset(c.x + h, c.y), sw, cap = StrokeCap.Round); drawLine(Accent, Offset(c.x, c.y - h), Offset(c.x, c.y + h), sw, cap = StrokeCap.Round)
     }
 }
 
