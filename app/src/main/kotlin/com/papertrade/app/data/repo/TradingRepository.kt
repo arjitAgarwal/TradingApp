@@ -24,7 +24,14 @@ data class SimulationExport(
     val watchlists: List<WatchlistEntity>, val watchlistItems: List<WatchlistItemEntity>,
     /** Hand-entered mutual funds. Null in exports made before they existed; importing those leaves funds untouched. */
     val mutualFunds: List<MutualFundEntity>? = null,
+    /** Records of hand-added shares. Null in older exports; their stocks then cost their average, as stocks added before records did. */
+    val addedStocks: List<AddedStockEntity>? = null,
 )
+
+/** One stock's shares added by hand: [qty] of them that cost [cost] in all, beside [traded] shares of it bought in the app. */
+data class AddedStock(val symbol: String, val qty: Int, val cost: BigDecimal, val traded: Int) {
+    val price: BigDecimal get() = Dec.price(Dec.div(cost, BigDecimal(qty)))
+}
 
 /**
  * Bridges the pure engine to Room. Every engine call is serialised by [mutex]: load state -> run engine -> persist delta in ONE
@@ -46,6 +53,17 @@ class TradingRepository(
             f.reversed().map { it.toDomain() }, l.map { it.toDomain() })
     }
 
+    /** Delivery stocks that hold shares added by hand, by symbol (see [AddedShares]). */
+    val addedStocks: Flow<List<AddedStock>> = combine(account, dao.addedFlow()) { acc, recs ->
+        val byId = recs.associateBy { it.symbol }
+        acc.positions.values.filter { it.quantity > 0 && isEquity(it.instrumentId) }.mapNotNull { p ->
+            val n = AddedShares.count(p, acc.fills)
+            if (n == 0) null else AddedStock(p.instrumentId, n, AddedShares.costOf(p, acc.fills, byId[p.instrumentId]?.toRecord()), p.quantity - n)
+        }.sortedBy { it.symbol }
+    }
+    private fun isEquity(symbol: String) = instruments[symbol]?.let { it.segment == Segment.EQUITY } ?: symbol.endsWith("-EQ")
+    private fun AddedStockEntity.toRecord() = AddedRecord(qty, BigDecimal(cost))
+
     /** Symbols that need live prices regardless of which screen is open (open orders and open positions). */
     val activeSymbols: Flow<Set<String>> = combine(dao.ordersFlow(), dao.positionsFlow()) { o, p ->
         o.filter { it.status == "OPEN" || it.status == "PARTIALLY_FILLED" }.map { it.instrumentId }.toSet() + p.filter { it.quantity != 0 }.map { it.instrumentId }
@@ -56,7 +74,17 @@ class TradingRepository(
         if (dao.wallet() == null) {
             val now = clock(); val s = AccountState.initial(startingCapital, now)
             dao.persistTrade(s.wallet.toEntity(), emptyList(), emptyList(), emptyList(), s.ledger.mapIndexed { i, e -> e.toEntity(i.toLong()) })
-        } else topUpOldCapital()
+        } else { topUpOldCapital(); recordAddedStocks() }
+    }
+
+    /** Stocks added by hand before their cost was recorded (or brought in by an older export) get a record once, so later trades cannot blur it. */
+    private suspend fun recordAddedStocks() {
+        val acc = load(); val have = dao.added().mapTo(HashSet()) { it.symbol }
+        val missing = acc.positions.values.filter { it.quantity > 0 && it.instrumentId !in have && isEquity(it.instrumentId) }.mapNotNull { p ->
+            val n = AddedShares.count(p, acc.fills)
+            if (n == 0) null else AddedStockEntity(p.instrumentId, n, AddedShares.costOf(p, acc.fills, null).toPlainString(), clock().toEpochMilli())
+        }
+        if (missing.isNotEmpty()) dao.upsertAdded(missing)
     }
 
     /**
@@ -122,13 +150,14 @@ class TradingRepository(
 
     suspend fun resetSimulation() = mutex.withLock {
         val s = AccountState.initial(startingCapital, clock())
-        dao.replaceAll(s.wallet.toEntity(), emptyList(), emptyList(), emptyList(), s.ledger.mapIndexed { i, e -> e.toEntity(i.toLong()) })
+        dao.replaceAll(s.wallet.toEntity(), emptyList(), emptyList(), emptyList(), s.ledger.mapIndexed { i, e -> e.toEntity(i.toLong()) }, emptyList())
         db.mutualFunds().clear()
     }
 
     /**
      * Brings in a delivery stock bought outside the app, at the user's own buy price. No cash moves: starting capital rises by the
-     * cost instead, so net P&L (equity - starting capital) counts only the move since that price. Adding to a holding re-averages it.
+     * cost instead, so net P&L (equity - starting capital) counts only the move since that price. Adding to a holding re-averages it,
+     * and the record of added shares grows by these (see [AddedShares]).
      */
     suspend fun addHolding(info: InstrumentInfo, qty: Int, price: BigDecimal) {
         require(info.segment == Segment.EQUITY) { "Only stocks can be added as holdings" }
@@ -138,8 +167,21 @@ class TradingRepository(
             val old = load(); val pos = old.positions[info.symbol] ?: Position(info.symbol)
             val upd = PositionMath.apply(pos, Side.BUY, qty, Dec.price(price), 1, BigDecimal.ZERO).position
             val cost = Dec.money(price * BigDecimal(qty))
-            persist(old, old.copy(wallet = old.wallet.copy(startingCapital = old.wallet.startingCapital + cost), positions = old.positions + (info.symbol to upd)))
+            val rec = AddedShares.afterAdd(pos, old.fills, dao.added(info.symbol)?.toRecord(), qty, price)
+            dao.persistAdded(old.wallet.copy(startingCapital = old.wallet.startingCapital + cost).toEntity(), listOf(upd.toEntity()), info.symbol,
+                AddedStockEntity(info.symbol, rec.qty, rec.cost.toPlainString(), clock().toEpochMilli()))
         }
+    }
+
+    /**
+     * Sets the shares of [symbol] added by hand to [qty] at [price] each; 0 deletes them. Shares bought in the app, cash and realized
+     * P&L stay as they are; starting capital moves by the change in cost (see [AddedShares.set]). Nothing is saved when it is refused.
+     */
+    suspend fun setAdded(symbol: String, qty: Int, price: BigDecimal) = mutex.withLock {
+        val old = load(); require(AddedShares.count(old.positions[symbol] ?: Position(symbol), old.fills) > 0) { "No shares of $symbol were added by hand" }
+        val (new, rec) = AddedShares.set(old, symbol, dao.added(symbol)?.toRecord(), qty, price)
+        dao.persistAdded(new.wallet.toEntity(), listOf(new.positions.getValue(symbol).toEntity()), symbol,
+            rec?.let { AddedStockEntity(symbol, it.qty, it.cost.toPlainString(), clock().toEpochMilli()) })
     }
 
     suspend fun valuation(state: AccountState, price: (String) -> BigDecimal?) = Portfolio.value(state, instruments.toMap(), price)
@@ -149,7 +191,7 @@ class TradingRepository(
         json.encodeToString(SimulationExport.serializer(), SimulationExport(
             exportedAt = clock().toEpochMilli(), wallet = dao.wallet() ?: Wallet(startingCapital, startingCapital).toEntity(), orders = dao.orders(),
             fills = dao.fills(), positions = dao.positions(), ledger = dao.ledger(), instruments = market.instruments(),
-            watchlists = emptyList(), watchlistItems = emptyList(), mutualFunds = db.mutualFunds().allNow()))
+            watchlists = emptyList(), watchlistItems = emptyList(), mutualFunds = db.mutualFunds().allNow(), addedStocks = dao.added()))
     }
 
     /** Validates before replacing anything: version, ledger sum == cash, unique ids, fills reference known orders. */
@@ -163,7 +205,8 @@ class TradingRepository(
         val orderIds = x.orders.map { it.id }.toSet()
         require(x.fills.all { it.orderId in orderIds }) { "Fill references unknown order" }
         x.instruments.forEach { market.upsertInstrument(it); instruments[it.symbol] = it.toInfo().toCore() }
-        dao.replaceAll(x.wallet, x.orders, x.positions, x.fills, x.ledger)
+        dao.replaceAll(x.wallet, x.orders, x.positions, x.fills, x.ledger, x.addedStocks ?: emptyList())
+        recordAddedStocks()
         x.mutualFunds?.let { db.mutualFunds().replaceAll(it) }
     }
 
