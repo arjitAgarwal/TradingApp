@@ -47,6 +47,13 @@ class MutualFundRepository(db: AppDatabase, private val api: MfApi, private val 
         refreshedAt = null
     }
 
+    /** Sets a fund's units and buy NAV outright: a correction, not another purchase. */
+    suspend fun update(code: String, units: BigDecimal, avgNav: BigDecimal) = mutex.withLock {
+        require(units.signum() > 0 && avgNav.signum() > 0) { "Units and NAV must be more than zero" }
+        val old = requireNotNull(dao.get(code)) { "That fund is not in your portfolio" }
+        dao.upsert(old.copy(units = units.stripTrailingZeros().toPlainString(), avgNav = Dec.price(avgNav).toPlainString()))
+    }
+
     suspend fun remove(code: String) = dao.delete(code)
     suspend fun clear() = dao.clear()
     suspend fun exportAll() = dao.allNow()

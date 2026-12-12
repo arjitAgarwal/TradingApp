@@ -100,12 +100,24 @@ class AppVM(private val c: AppContainer) : ViewModel() {
         c.contracts[info.symbol] = info
         runCatching { c.trading.addHolding(info, qty, price) }.onSuccess { messages.tryEmit("Added $qty ${info.name} to holdings"); onDone() }.onFailure { messages.tryEmit("Could not add: ${it.message}") }
     }
+    /** Stocks holding shares added by hand, with how many and what they cost. */
+    val addedStocks: StateFlow<List<com.papertrade.app.data.repo.AddedStock>> = c.trading.addedStocks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** Changes the shares of [symbol] added by hand to [qty] at [price] (0 deletes them); shares bought in the app and cash stay as they are. */
+    fun setAdded(symbol: String, qty: Int, price: BigDecimal, onDone: () -> Unit = {}) = viewModelScope.launch {
+        val name = symbol.substringAfter(':').removeSuffix("-EQ")
+        runCatching { c.trading.setAdded(symbol, qty, price) }.onSuccess { messages.tryEmit(if (qty == 0) "Deleted $name" else "Updated $name"); onDone() }
+            .onFailure { messages.tryEmit("Could not save: ${it.message}") }
+    }
     val mutualFunds: StateFlow<List<com.papertrade.app.data.repo.MutualFundHolding>> = c.mutualFunds.holdings.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     suspend fun searchFunds(q: String) = c.mutualFunds.search(q)
     fun addFund(code: String, name: String, units: BigDecimal, nav: BigDecimal, onDone: () -> Unit = {}) = viewModelScope.launch {
         runCatching { c.mutualFunds.add(code, name, units, nav) }.onSuccess { messages.tryEmit("Added $name"); onDone(); refreshFunds() }.onFailure { messages.tryEmit("Could not add: ${it.message}") }
     }
     fun removeFund(code: String) = viewModelScope.launch { c.mutualFunds.remove(code); messages.tryEmit("Mutual fund removed") }
+    /** Corrects a fund's units and buy NAV. */
+    fun editFund(code: String, units: BigDecimal, nav: BigDecimal, onDone: () -> Unit = {}) = viewModelScope.launch {
+        runCatching { c.mutualFunds.update(code, units, nav) }.onSuccess { messages.tryEmit("Mutual fund updated"); onDone() }.onFailure { messages.tryEmit("Could not save: ${it.message}") }
+    }
     fun refreshFunds(force: Boolean = false) = viewModelScope.launch { c.mutualFunds.refreshNavs(force).onFailure { if (force) messages.tryEmit("NAV update failed: ${it.message}") } }
     init { refreshFunds() }
 

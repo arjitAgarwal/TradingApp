@@ -9,8 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [WalletEntity::class, OrderEntity::class, FillEntity::class, PositionEntity::class, LedgerEntity::class,
-        WatchlistEntity::class, WatchlistItemEntity::class, InstrumentEntity::class, QuoteCacheEntity::class, MutualFundEntity::class],
-    version = 2,
+        WatchlistEntity::class, WatchlistItemEntity::class, InstrumentEntity::class, QuoteCacheEntity::class, MutualFundEntity::class, AddedStockEntity::class],
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -31,7 +31,13 @@ abstract class AppDatabase : RoomDatabase() {
                     "`avgNav` TEXT NOT NULL, `nav` TEXT, `navDate` TEXT, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`schemeCode`))")
             }
         }
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+        /** 2 -> 3: adds the record of hand-added shares (quantity and total cost per stock). Stocks added earlier have none; their average stands in. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `added_stocks` (`symbol` TEXT NOT NULL, `qty` INTEGER NOT NULL, `cost` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`symbol`))")
+            }
+        }
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         fun build(context: Context, name: String = "papertrade.db"): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(*MIGRATIONS).build()

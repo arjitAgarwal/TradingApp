@@ -837,8 +837,6 @@ internal fun AccountSettings(vm: AppVM, nav: Nav) {
     val acc by vm.account.collectAsState(); val v by vm.valuation.collectAsState(); val settings by vm.settings.collectAsState(); val ctx: Context = LocalContext.current
     val auth by vm.fyersAuth.collectAsState(); val upstoxAuth by vm.upstoxAuth.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf<AddKind?>(null) }; val funds by vm.mutualFunds.collectAsState()
-    adding?.let { k -> AddHoldingDialog(vm, k) { adding = null } }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         uri?.let { vm.export { text -> ctx.contentResolver.openOutputStream(it)?.use { o -> o.write(text.toByteArray()) } } } }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -862,17 +860,10 @@ internal fun AccountSettings(vm: AppVM, nav: Nav) {
                 StatRow("Net P&L", Fmt.signed(v?.netPnl), Fmt.color(v?.netPnl, MaterialTheme.colorScheme.onSurface)); StatRow("Total equity", Fmt.rupee(v?.equity), Color.Unspecified)
             } }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Add to portfolio", fontWeight = FontWeight.SemiBold)
-                Text("Bring in stocks or mutual funds you already hold, at your own buy price. Cash is not used.", fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ adding = AddKind.STOCK }, Modifier.testTag("add_stock")) { Text("Add stock") }
-                    OutlinedButton({ adding = AddKind.FUND }, Modifier.testTag("add_fund")) { Text("Add mutual fund") }
-                }
-                if (funds.isNotEmpty()) {
-                    val inv = funds.fold(BigDecimal.ZERO) { s, f -> s + f.invested }; val cur = funds.fold(BigDecimal.ZERO) { s, f -> s + f.current }
-                    StatRow("Mutual funds invested", Fmt.rupee(inv)); StatRow("Mutual funds current", Fmt.rupee(cur))
-                    StatRow("Mutual funds P&L", Fmt.signed(cur - inv), Fmt.color(cur - inv, MaterialTheme.colorScheme.onSurface))
-                }
+                Text("Your portfolio", fontWeight = FontWeight.SemiBold)
+                Text("Add, edit or delete the stocks and mutual funds you already hold outside the app, at your own buy price. Cash is not used.", fontSize = 12.sp)
+                OutlinedButton(nav.manageStocks, Modifier.fillMaxWidth().testTag("manage_stocks")) { Text("Manage Stocks") }
+                OutlinedButton(nav.manageFunds, Modifier.fillMaxWidth().testTag("manage_funds")) { Text("Manage Mutual Funds") }
             } }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Market data", fontWeight = FontWeight.SemiBold)
@@ -943,7 +934,7 @@ enum class AddKind { STOCK, FUND }
  * whole shares; fund units may have decimals.
  */
 @Composable
-private fun AddHoldingDialog(vm: AppVM, kind: AddKind, onDismiss: () -> Unit) {
+internal fun AddHoldingDialog(vm: AppVM, kind: AddKind, onDismiss: () -> Unit) {
     val fund = kind == AddKind.FUND
     var query by remember { mutableStateOf("") }; var results by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var stocks by remember { mutableStateOf<Map<String, com.papertrade.app.data.market.InstrumentInfo>>(emptyMap()) }
