@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
                     Nav(index = { nav.navigate("index/${it.name}") }, stock = { nav.navigate("stock/${Uri.encode(it)}") }, chain = { nav.navigate("chain/${it.name}") },
                         futures = { nav.navigate("futures/${it.name}") }, contract = { nav.navigate("contract/${Uri.encode(it)}") }, back = { nav.popBackStack() }, fyersLogin = { nav.navigate("fyers_login") }, upstoxLogin = { nav.navigate("upstox_login") },
                         order = { s, side -> nav.navigate("order/${Uri.encode(s)}/${side.name}") }, stockChain = { nav.navigate("stockchain/${Uri.encode(it)}") },
-                        holding = { nav.navigate("holding/${Uri.encode(it)}") })
+                        holding = { nav.navigate("holding/${Uri.encode(it)}") }, manageStocks = { nav.navigate("manage_stocks") }, manageFunds = { nav.navigate("manage_funds") })
                 }
                 val sym = navArgument("s") { type = NavType.StringType }; val und = navArgument("u") { type = NavType.StringType }
                 NavHost(nav, startDestination = "main") {
@@ -46,6 +46,8 @@ class MainActivity : ComponentActivity() {
                     composable("futures/{u}", listOf(und)) { FuturesScreen(container, vm, Underlying.valueOf(it.arguments!!.getString("u")!!), n) }
                     composable("stock/{s}", listOf(sym)) { StockScreen(container, vm, it.arguments!!.getString("s")!!, n) }
                     composable("holding/{s}", listOf(sym)) { HoldingScreen(container, vm, it.arguments!!.getString("s")!!, n) }
+                    composable("manage_stocks") { ManageStocksScreen(vm, n) }
+                    composable("manage_funds") { ManageFundsScreen(vm, n) }
                     composable("contract/{s}", listOf(sym)) { ContractScreen(vm, it.arguments!!.getString("s")!!, n) }
                     composable("fyers_login") { FyersLoginScreen(vm, n) }
                     composable("upstox_login") { UpstoxLoginScreen(vm, n) }

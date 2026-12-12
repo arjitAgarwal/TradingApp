@@ -21,4 +21,13 @@ class MigrationTest {
         db.query("SELECT cash FROM wallet WHERE id = 1").use { it.moveToFirst(); assertEquals("1200000", it.getString(0)) }
         db.query("SELECT COUNT(*) FROM mutual_funds").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
     }
+
+    @Test fun migrate2To3KeepsHoldingsAndAddsAddedStocks() {
+        helper.createDatabase(name, 2).apply {
+            execSQL("INSERT INTO positions (instrumentId, quantity, avgPrice, realizedGross, charges) VALUES ('NSE:HAL-EQ', 280, '1600', '0', '0')"); close()
+        }
+        val db = helper.runMigrationsAndValidate(name, 3, true, AppDatabase.MIGRATION_2_3)
+        db.query("SELECT quantity FROM positions WHERE instrumentId = 'NSE:HAL-EQ'").use { it.moveToFirst(); assertEquals(280, it.getInt(0)) }
+        db.query("SELECT COUNT(*) FROM added_stocks").use { it.moveToFirst(); assertEquals(0, it.getInt(0)) }
+    }
 }
