@@ -413,7 +413,7 @@ fun HoldingsScreen(vm: AppVM, nav: Nav) {
             HoldTab.OVERVIEW -> HoldingsOverview(eq, mf, held.isNotEmpty(), funds.isNotEmpty(), held.map { p -> p.instrumentId.substringAfter(":").removeSuffix("-EQ") to quotes[p.instrumentId]?.changePct },
                 onEquity = { tab = HoldTab.EQUITY }, onFunds = { tab = HoldTab.FUNDS }, onAdd = { adding = it }, onSoon = soon, hidden = hidden, onEye = { hidden = !hidden })
             HoldTab.EQUITY -> if (holdings.isEmpty()) EmptyState(Icons.Outlined.Inventory2, "No stocks", "Stocks you buy for delivery show up here.") { TextButton({ adding = AddKind.STOCK }) { Text("+ Add a stock you already own") } }
-                else EquityTab(holdings, stats, eq, quotes, v, hidden, { hidden = !hidden }, nav, { adding = AddKind.STOCK }, soon)
+                else EquityTab(holdings, stats, eq, quotes, v, hidden, { hidden = !hidden }, nav, soon)
             HoldTab.FUNDS -> if (funds.isEmpty()) EmptyState(Icons.Outlined.Savings, "No mutual funds", "Add funds you already hold to track them at the latest NAV.") { TextButton({ adding = AddKind.FUND }) { Text("+ Add a mutual fund") } }
                 else FundRows(funds, { fundSel = it }) { adding = AddKind.FUND }
             HoldTab.PICKS -> EmptyState(Icons.Outlined.Insights, "Investment Picks", "Coming soon")
@@ -543,7 +543,7 @@ private fun WealthCard(current: BigDecimal, invested: BigDecimal, today: BigDeci
  */
 @Composable
 private fun EquityTab(holdings: List<Position>, stats: Map<String, HoldingStats>, eq: AssetSum, quotes: Map<String, com.papertrade.app.data.market.MarketQuote>, v: PortfolioValuation?, hidden: Boolean, onEye: () -> Unit,
-                      nav: Nav, onAdd: () -> Unit, onSoon: () -> Unit) {
+                      nav: Nav, onSoon: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     fun name(p: Position) = p.instrumentId.substringAfter(':').removeSuffix("-EQ")
     val shown = holdings.filter { query.isBlank() || name(it).contains(query.trim(), ignoreCase = true) }
@@ -597,7 +597,6 @@ private fun EquityTab(holdings: List<Position>, stats: Map<String, HoldingStats>
                 items(inactive, key = { it.instrumentId }) { p -> stockCard(p) }
             }
             if (shown.isEmpty()) item(key = "none") { Text("No stocks match", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
-            item(key = "add_stock") { TextButton(onAdd, Modifier.padding(horizontal = 8.dp).testTag("holdings_add_stock")) { Text("+ Add a stock you already own") } }
         }
         // Pinned reminder strip, as in the reference. Look only for now.
         Row(Modifier.fillMaxWidth().height(39.5.dp).background(TpinBg).clickable(onClick = onSoon).padding(start = 17.dp, end = 21.5.dp, top = 2.dp).testTag("tpin_strip"), verticalAlignment = Alignment.CenterVertically) {
