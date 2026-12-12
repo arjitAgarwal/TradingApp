@@ -691,7 +691,7 @@ private fun feedMessage(s: FeedState, m: String?) = when (s) {
 
 class Nav(val index: (Underlying) -> Unit, val stock: (String) -> Unit, val chain: (Underlying) -> Unit, val futures: (Underlying) -> Unit,
           val contract: (String) -> Unit, val back: () -> Unit, val fyersLogin: () -> Unit = {}, val upstoxLogin: () -> Unit = {},
-          val order: (String, Side) -> Unit = { _, _ -> }, val stockChain: (String) -> Unit = {})
+          val order: (String, Side) -> Unit = { _, _ -> }, val stockChain: (String) -> Unit = {}, val holding: (String) -> Unit = stock)
 
 /** "Add to watchlist" sheet: one checkbox per watchlist; ticking adds, unticking removes. */
 @Composable
