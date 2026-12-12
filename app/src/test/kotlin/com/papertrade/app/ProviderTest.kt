@@ -52,4 +52,24 @@ class ProviderTest {
         fyers.quotes(listOf("NSE:SBIN-EQ"))
         assertEquals("next day it tries again", 2, sent)
     }
+
+    @Test fun fyersFetchesThreeYearsOfDailyCandlesAYearAtATime() = runBlocking {
+        val ranges = ArrayList<Pair<Long, Long>>()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val u = chain.request().url; val from = u.queryParameter("range_from")!!.toLong(); val to = u.queryParameter("range_to")!!.toLong(); ranges += from to to
+            // one candle at each end of the piece, so neighbouring pieces share a day that must not be doubled
+            val body = """{"s":"ok","candles":[[$from,1,2,0.5,1.5,10],[$to,1,2,0.5,1.5,10]]}"""
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").body(okhttp3.ResponseBody.create(null, body)).build()
+        }.build()
+        val creds = object : FyersCredentials { override suspend fun appId() = "APP"; override suspend fun accessToken() = "TOKEN" }
+        val candles = FyersProvider(creds, java.io.File("build/tmp"), http, clock = { fixed }).candles("NSE:SBIN-EQ", CandleInterval.D1, 1095).getOrThrow()
+        assertEquals(3, ranges.size); assertTrue(ranges.all { (a, b) -> b - a <= 366L * 86400 })
+        assertEquals(fixed.epochSecond - 1095L * 86400, ranges.first().first); assertEquals(fixed.epochSecond, ranges.last().second)
+        assertEquals(4, candles.size); assertEquals(candles.sortedBy { it.time }, candles)
+    }
+
+    @Test fun demoCandlesCoverTheAskedSpan() = runBlocking {
+        val c = demo.candles("NSE:SBIN-EQ", CandleInterval.D1, 1095).getOrThrow()
+        assertTrue(c.size <= 400); assertTrue(java.time.Duration.between(c.first().time, c.last().time).toDays() >= 1090)
+    }
 }

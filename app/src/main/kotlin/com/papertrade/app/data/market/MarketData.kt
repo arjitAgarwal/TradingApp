@@ -125,7 +125,8 @@ interface MarketDataProvider {
     /** Market depth (best five each side) for one symbol; [ProviderException.Kind.UNSUPPORTED] where a provider has none. */
     suspend fun depth(symbol: String): Result<MarketDepth> =
         Result.failure(ProviderException("$displayName can't show market depth yet", ProviderException.Kind.UNSUPPORTED))
-    suspend fun candles(symbol: String, interval: CandleInterval): Result<List<Candle>>
+    /** Candles at [interval] over the last [lookbackDays] days; by default the interval's own lookback, longer for a chart range such as 3Y. */
+    suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long = interval.lookbackDays): Result<List<Candle>>
     /**
      * Emits quotes for [symbols], which are in priority order (the set's iteration order). Implementations poll or stream;
      * one that can stream only some symbols streams the first ones. Callers must tolerate duplicates and gaps.

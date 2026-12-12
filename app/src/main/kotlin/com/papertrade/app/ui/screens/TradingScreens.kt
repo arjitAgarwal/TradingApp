@@ -387,10 +387,12 @@ fun HoldingsScreen(vm: AppVM, nav: Nav) {
     var hidden by rememberSaveable { mutableStateOf(false) }; val soon = { vm.messages.tryEmit("Coming soon"); Unit }
     adding?.let { k -> AddHoldingDialog(vm, k) { adding = null } }
     LaunchedEffect(Unit) { vm.refreshFunds() }
-    // Open stocks at the live price (buy price until one arrives); today's move needs the previous close. Funds have one NAV a day, no day change.
-    val held = holdings.filter { it.isOpen }
-    val eq = AssetSum(held.fold(BigDecimal.ZERO) { s, p -> s + Dec.money(p.avgPrice * BigDecimal(p.quantity)) },
-        held.fold(BigDecimal.ZERO) { s, p -> s + Dec.money((quotes[p.instrumentId]?.ltp ?: p.avgPrice) * BigDecimal(p.quantity)) },
+    // Open stocks at the live price (the average traded price until one arrives); today's move needs the previous close. Funds have one NAV a day, no day change.
+    // Invested and the average traded price include the buy charges, as on the holding page.
+    val held = holdings.filter { it.isOpen }; val today = java.time.LocalDate.now(com.papertrade.core.MarketHours.IST)
+    val stats = remember(held, acc?.fills, today) { held.associate { it.instrumentId to holdingStats(it, acc?.fills.orEmpty(), today) } }
+    val eq = AssetSum(held.fold(BigDecimal.ZERO) { s, p -> s + stats.getValue(p.instrumentId).invested },
+        held.fold(BigDecimal.ZERO) { s, p -> s + Dec.money((quotes[p.instrumentId]?.ltp ?: stats.getValue(p.instrumentId).atp) * BigDecimal(p.quantity)) },
         held.mapNotNull { p -> quotes[p.instrumentId]?.let { q -> q.prevClose?.let { pc -> Dec.money((q.ltp - pc) * BigDecimal(p.quantity)) } } }.takeIf { it.isNotEmpty() }?.fold(BigDecimal.ZERO, BigDecimal::add))
     val mf = AssetSum(funds.fold(BigDecimal.ZERO) { s, f -> s + f.invested }, funds.fold(BigDecimal.ZERO) { s, f -> s + f.current }, null)
     Column(Modifier.fillMaxSize()) {
@@ -411,7 +413,7 @@ fun HoldingsScreen(vm: AppVM, nav: Nav) {
             HoldTab.OVERVIEW -> HoldingsOverview(eq, mf, held.isNotEmpty(), funds.isNotEmpty(), held.map { p -> p.instrumentId.substringAfter(":").removeSuffix("-EQ") to quotes[p.instrumentId]?.changePct },
                 onEquity = { tab = HoldTab.EQUITY }, onFunds = { tab = HoldTab.FUNDS }, onAdd = { adding = it }, onSoon = soon, hidden = hidden, onEye = { hidden = !hidden })
             HoldTab.EQUITY -> if (holdings.isEmpty()) EmptyState(Icons.Outlined.Inventory2, "No stocks", "Stocks you buy for delivery show up here.") { TextButton({ adding = AddKind.STOCK }) { Text("+ Add a stock you already own") } }
-                else EquityTab(holdings, eq, quotes, v, hidden, { hidden = !hidden }, nav, { adding = AddKind.STOCK }, soon)
+                else EquityTab(holdings, stats, eq, quotes, v, hidden, { hidden = !hidden }, nav, { adding = AddKind.STOCK }, soon)
             HoldTab.FUNDS -> if (funds.isEmpty()) EmptyState(Icons.Outlined.Savings, "No mutual funds", "Add funds you already hold to track them at the latest NAV.") { TextButton({ adding = AddKind.FUND }) { Text("+ Add a mutual fund") } }
                 else FundRows(funds, { fundSel = it }) { adding = AddKind.FUND }
             HoldTab.PICKS -> EmptyState(Icons.Outlined.Insights, "Investment Picks", "Coming soon")
@@ -540,7 +542,7 @@ private fun WealthCard(current: BigDecimal, invested: BigDecimal, today: BigDeci
  * look-only TPIN strip pinned at the bottom.
  */
 @Composable
-private fun EquityTab(holdings: List<Position>, eq: AssetSum, quotes: Map<String, com.papertrade.app.data.market.MarketQuote>, v: PortfolioValuation?, hidden: Boolean, onEye: () -> Unit,
+private fun EquityTab(holdings: List<Position>, stats: Map<String, HoldingStats>, eq: AssetSum, quotes: Map<String, com.papertrade.app.data.market.MarketQuote>, v: PortfolioValuation?, hidden: Boolean, onEye: () -> Unit,
                       nav: Nav, onAdd: () -> Unit, onSoon: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     fun name(p: Position) = p.instrumentId.substringAfter(':').removeSuffix("-EQ")
@@ -549,11 +551,12 @@ private fun EquityTab(holdings: List<Position>, eq: AssetSum, quotes: Map<String
     val ink = cardInk(); val label = labelInk()
     // One stock: 72.5 dp tall, the two lines sitting below the middle as in the reference.
     val stockCard: @Composable (Position) -> Unit = { p ->
-        val q = quotes[p.instrumentId]
-        val pnl = if (p.isOpen) Dec.money(((q?.ltp ?: p.avgPrice) - p.avgPrice) * BigDecimal(p.quantity)) else p.realizedGross
-        val cost = Dec.money(p.avgPrice * BigDecimal(p.quantity)); val pnlPct = if (p.isOpen && cost.signum() != 0) Dec.div(pnl * BigDecimal(100), cost) else null
+        val q = quotes[p.instrumentId]; val st = stats[p.instrumentId]; val atp = st?.atp ?: p.avgPrice
+        val cost = st?.invested ?: Dec.money(p.avgPrice * BigDecimal(p.quantity))
+        val pnl = if (p.isOpen) Dec.money((q?.ltp ?: atp) * BigDecimal(p.quantity)) - cost else p.realizedGross
+        val pnlPct = if (p.isOpen && cost.signum() != 0) Dec.div(pnl * BigDecimal(100), cost) else null
         val day = q?.changePct ?: q?.prevClose?.takeIf { it.signum() != 0 }?.let { pc -> Dec.div((q.ltp - pc) * BigDecimal(100), pc) }
-        Card(Modifier.padding(horizontal = 8.dp, vertical = 4.5.dp).fillMaxWidth().alpha(if (p.isOpen) 1f else 0.5f).clickable { nav.stock(p.instrumentId) }.testTag("holding_${p.instrumentId}"),
+        Card(Modifier.padding(horizontal = 8.dp, vertical = 4.5.dp).fillMaxWidth().alpha(if (p.isOpen) 1f else 0.5f).clickable { if (p.isOpen) nav.holding(p.instrumentId) else nav.stock(p.instrumentId) }.testTag("holding_${p.instrumentId}"),
             shape = RoundedCornerShape(6.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 19.dp, bottom = 10.5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -563,7 +566,7 @@ private fun EquityTab(holdings: List<Position>, eq: AssetSum, quotes: Map<String
                 }
                 Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${p.quantity} X ", fontSize = 12.sp, lineHeight = 16.sp, color = ink); Text("ATP ", fontSize = 12.sp, lineHeight = 16.sp, color = label)
-                    Text(Fmt.rupee(p.avgPrice), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text(Fmt.rupee(atp), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.weight(1f))
                     Text("LTP ", fontSize = 12.sp, lineHeight = 16.sp, color = label)
                     Text(Fmt.rupee(q?.ltp), fontSize = 12.sp, lineHeight = 16.sp, color = pnlInk(day, ink))
                     day?.let { Text(" (" + Fmt.pct(it) + ")", fontSize = 12.sp, lineHeight = 16.sp, color = ink) }
@@ -659,7 +662,7 @@ private fun MtfIcon() = Box(Modifier.size(24.dp), contentAlignment = Alignment.C
 
 /** Start SIP icon: an outlined calendar with a solid blue top bar, two rings and six dots. */
 @Composable
-private fun SipIcon() = androidx.compose.foundation.Canvas(Modifier.size(width = 20.dp, height = 23.dp)) {
+internal fun SipIcon() = androidx.compose.foundation.Canvas(Modifier.size(width = 20.dp, height = 23.dp)) {
     val w = size.width; val h = size.height; val sw = 1.25.dp.toPx(); val rad = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
     val top = 0.13f * h; val bar = 0.30f * h
     drawRoundRect(Accent, androidx.compose.ui.geometry.Offset(sw / 2, top), androidx.compose.ui.geometry.Size(w - sw, bar), rad)
@@ -671,14 +674,14 @@ private fun SipIcon() = androidx.compose.foundation.Canvas(Modifier.size(width =
 
 /** A white block with an icon, title and line on the left and an outlined button on the right (MTF Borrowing, Start SIP). Look only for now. */
 @Composable
-private fun PromoRow(icon: @Composable () -> Unit, title: String, line: String, button: String, onClick: () -> Unit, tag: String) {
+internal fun PromoRow(icon: @Composable () -> Unit, title: String, line: String, button: String, onClick: () -> Unit, tag: String, textBottom: androidx.compose.ui.unit.Dp = 3.5.dp, buttonDy: androidx.compose.ui.unit.Dp = (-0.5).dp) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).height(64.dp).padding(horizontal = 12.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) { icon() }; Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f).padding(bottom = 3.5.dp)) {
+        Column(Modifier.weight(1f).padding(bottom = textBottom)) {
             Text(title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = titleInk(), maxLines = 1)
             Text(line, fontSize = 12.sp, lineHeight = 16.sp, color = subInk(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 0.5.dp))
         }
-        Box(Modifier.offset(y = (-0.5).dp)) { SmallOutlined(button, onClick) }
+        Box(Modifier.offset(y = buttonDy)) { SmallOutlined(button, onClick) }
     }
 }
 
