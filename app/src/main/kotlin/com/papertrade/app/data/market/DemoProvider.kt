@@ -181,12 +181,14 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
         return OptionChain(underlying, tick(spot), expiries, e, rows, now, QuoteSource.DEMO)
     }
 
-    override suspend fun candles(symbol: String, interval: CandleInterval) = runCatching {
+    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
         val price: (Instant) -> Double = if (priceAt(symbol, clock()) != null) { t -> priceAt(symbol, t)!! }
             else { t -> spot(bases.getValue(Underlying.NIFTY.indexSymbol), symbol, t) }
-        val stepSec = when (interval) { CandleInterval.M1 -> 60L; CandleInterval.M5 -> 300; CandleInterval.M15 -> 900; CandleInterval.H1 -> 3600; CandleInterval.D1 -> 86400 }
+        val base = when (interval) { CandleInterval.M1 -> 60L; CandleInterval.M5 -> 300; CandleInterval.M15 -> 900; CandleInterval.H1 -> 3600; CandleInterval.D1 -> 86400 }
+        // The whole span in at most 400 candles: a long span takes wider steps than the interval.
+        val span = lookbackDays * 86400; val stepSec = maxOf(base, span / 400); val n = (span / stepSec).toInt().coerceAtLeast(1)
         val end = clock().epochSecond / stepSec * stepSec
-        (80 downTo 1).map { i ->
+        (n downTo 1).map { i ->
             val t0 = Instant.ofEpochSecond(end - i * stepSec); val t1 = Instant.ofEpochSecond(end - (i - 1) * stepSec)
             val o = price(t0); val c = price(t1)
             Candle(t0, tick(o), tick(max(o, c) * 1.0005), tick(minOf(o, c) * 0.9995), tick(c), 1000)

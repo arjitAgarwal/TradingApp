@@ -267,7 +267,7 @@ class UpstoxProvider(
         OptionChain(underlying, spot, expiries, selected, window, now, src)
     }
 
-    override suspend fun candles(symbol: String, interval: CandleInterval) = runCatching {
+    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
         val key = (INDEX_KEYS.firstOrNull { it.first.indexSymbol == symbol }?.second ?: master().keyOf[symbol])
             ?: throw ProviderException("Upstox has no instrument for $symbol", ProviderException.Kind.UNSUPPORTED)
         val (unit, n) = when (interval) {
@@ -276,7 +276,7 @@ class UpstoxProvider(
         }
         val today = LocalDate.now(MarketHours.IST); val k = encPath(key)
         // Historical excludes the current session; the intraday endpoint supplies today's candles.
-        val past = getJson("/v3/historical-candle/$k/$unit/$n/$today/${today.minusDays(interval.lookbackDays)}")
+        val past = getJson("/v3/historical-candle/$k/$unit/$n/$today/${today.minusDays(lookbackDays)}")
         val todays = runCatching { getJson("/v3/historical-candle/intraday/$k/$unit/$n") }.getOrNull() // a holiday has none; the chart still shows history
         (parseCandles(past) + (todays?.let(::parseCandles) ?: emptyList())).associateBy { it.time }.values.sortedBy { it.time }
     }
