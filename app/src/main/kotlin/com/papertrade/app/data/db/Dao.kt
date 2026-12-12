@@ -35,6 +35,19 @@ interface TradingDao {
         insertFills(fills); insertLedger(ledger); upsertOrders(orders); upsertPositions(positions); upsertWallet(w)
     }
 
+    @Query("SELECT * FROM added_stocks") fun addedFlow(): Flow<List<AddedStockEntity>>
+    @Query("SELECT * FROM added_stocks") suspend fun added(): List<AddedStockEntity>
+    @Query("SELECT * FROM added_stocks WHERE symbol = :symbol") suspend fun added(symbol: String): AddedStockEntity?
+    @Upsert suspend fun upsertAdded(a: List<AddedStockEntity>)
+    @Query("DELETE FROM added_stocks WHERE symbol = :symbol") suspend fun deleteAdded(symbol: String)
+    @Query("DELETE FROM added_stocks") suspend fun clearAdded()
+
+    /** A hand-added stock changed: its position, the wallet and its record are committed together. A null [record] deletes it. */
+    @Transaction
+    suspend fun persistAdded(w: WalletEntity, positions: List<PositionEntity>, symbol: String, record: AddedStockEntity?) {
+        upsertPositions(positions); upsertWallet(w); if (record == null) deleteAdded(symbol) else upsertAdded(listOf(record))
+    }
+
     @Query("DELETE FROM orders") suspend fun clearOrders()
     @Query("DELETE FROM fills") suspend fun clearFills()
     @Query("DELETE FROM positions") suspend fun clearPositions()
@@ -42,9 +55,10 @@ interface TradingDao {
     @Query("DELETE FROM wallet") suspend fun clearWallet()
 
     @Transaction
-    suspend fun replaceAll(w: WalletEntity, orders: List<OrderEntity>, positions: List<PositionEntity>, fills: List<FillEntity>, ledger: List<LedgerEntity>) {
-        clearOrders(); clearFills(); clearPositions(); clearLedger(); clearWallet()
-        upsertWallet(w); upsertOrders(orders); upsertPositions(positions); insertFills(fills); insertLedger(ledger)
+    suspend fun replaceAll(w: WalletEntity, orders: List<OrderEntity>, positions: List<PositionEntity>, fills: List<FillEntity>, ledger: List<LedgerEntity>,
+                           added: List<AddedStockEntity>) {
+        clearOrders(); clearFills(); clearPositions(); clearLedger(); clearWallet(); clearAdded()
+        upsertWallet(w); upsertOrders(orders); upsertPositions(positions); insertFills(fills); insertLedger(ledger); upsertAdded(added)
     }
 }
 
@@ -72,4 +86,16 @@ interface MarketCacheDao {
     @Upsert suspend fun upsertQuotes(q: List<QuoteCacheEntity>)
     @Query("SELECT * FROM quote_cache") fun quotes(): Flow<List<QuoteCacheEntity>>
     @Query("SELECT * FROM quote_cache") suspend fun quotesNow(): List<QuoteCacheEntity>
+}
+
+@Dao
+interface MutualFundDao {
+    @Query("SELECT * FROM mutual_funds ORDER BY addedAt") fun all(): Flow<List<MutualFundEntity>>
+    @Query("SELECT * FROM mutual_funds ORDER BY addedAt") suspend fun allNow(): List<MutualFundEntity>
+    @Query("SELECT * FROM mutual_funds WHERE schemeCode = :code") suspend fun get(code: String): MutualFundEntity?
+    @Upsert suspend fun upsert(f: MutualFundEntity)
+    @Query("UPDATE mutual_funds SET nav = :nav, navDate = :date WHERE schemeCode = :code") suspend fun setNav(code: String, nav: String, date: String)
+    @Query("DELETE FROM mutual_funds WHERE schemeCode = :code") suspend fun delete(code: String)
+    @Query("DELETE FROM mutual_funds") suspend fun clear()
+    @Transaction suspend fun replaceAll(f: List<MutualFundEntity>) { clear(); f.forEach { upsert(it) } }
 }
