@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.InsertDriveFile
@@ -165,7 +166,18 @@ fun PositionsScreen(vm: AppVM, nav: Nav) {
     var filter by rememberSaveable { mutableStateOf(PosFilter.ALL) }; var filterMenu by remember { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }; var query by rememberSaveable { mutableStateOf("") }
     var breakdown by rememberSaveable { mutableStateOf(false) }
-    if (all.isEmpty()) { EmptyState(Icons.Outlined.Insights, "No positions", "Futures and options you buy show up here."); return }
+    // No positions today: the report drawing 71 dp under the index strip (fixed, not centred), two lines, and the Total bar at ₹0.00.
+    if (all.isEmpty()) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxWidth().testTag("empty_state"), horizontalAlignment = Alignment.CenterHorizontally) {
+                Spacer(Modifier.height(71.dp)); NoPositionsArt()
+                Text("No open positions right now", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, color = titleInk(), modifier = Modifier.padding(top = 17.3.dp))
+                Text("Place an order to create a position.", fontSize = 14.sp, lineHeight = 20.sp, color = subInk(), modifier = Modifier.padding(top = 3.3.dp))
+            }
+            PositionsTotalBar(BigDecimal.ZERO, BigDecimal.ZERO, breakdown) { breakdown = !breakdown }
+        }
+        return
+    }
     // A position row keeps its realised P&L and charges across days; today's book leaves out what earlier days booked,
     // so re-entering a contract closed yesterday doesn't bring back yesterday's profit.
     val earlier = acc?.fills?.filter { it.time.atZone(MarketHours.IST).toLocalDate().isBefore(today) }?.groupBy { it.instrumentId }
@@ -217,20 +229,7 @@ fun PositionsScreen(vm: AppVM, nav: Nav) {
         // Total of today's book (all visible rows, whatever the filter), pinned above the bottom bar.
         val total = pnl.values.fold(BigDecimal.ZERO, BigDecimal::add)
         val unrealised = open.mapNotNull { p -> val_?.positions?.firstOrNull { it.instrumentId == p.instrumentId }?.unrealized }.fold(BigDecimal.ZERO, BigDecimal::add)
-        // Pale green for a profit, pale red for a loss (the green and red at 12.5%), grey when flat.
-        val tint = when (total.signum()) { 1 -> gainTint(); -1 -> lossTint(); else -> dim.copy(alpha = 0.125f) }
-        Column(Modifier.fillMaxWidth().background(tint).clickable { breakdown = !breakdown }.padding(start = 10.25.dp, end = 14.dp).testTag("positions_total_bar")) {
-            if (breakdown) Column(Modifier.padding(start = 6.dp, end = 2.dp, top = 8.dp)) { StatRow("Realised today", Fmt.signed(total - unrealised)); StatRow("Unrealised", Fmt.signed(unrealised)) }
-            Row(Modifier.height(40.5.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The tick turns red on a loss, like the card P&L.
-                Icon(Icons.Filled.CheckCircle, null, Modifier.size(19.5.dp).testTag("positions_total_tick"), tint = if (total.signum() < 0) AssetLoss else AssetGain); Spacer(Modifier.width(1.75.dp))
-                Text("Total", fontSize = 14.sp, lineHeight = 20.sp, color = titleInk(), modifier = Modifier.weight(1f).offset(y = (-0.2).dp))
-                // "+ ₹10,63,365.00": a space after the sign here, unlike the cards. The bar's tint shows profit or loss.
-                Text((when (total.signum()) { 1 -> "+ "; -1 -> "- "; else -> "" }) + Fmt.rupee(total.abs()), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = titleInk(), modifier = Modifier.offset(y = (-0.2).dp).testTag("positions_total"))
-                Spacer(Modifier.width(6.dp))
-                Icon(if (breakdown) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (breakdown) "Hide breakdown" else "Show breakdown", Modifier.size(20.dp), tint = titleInk())
-            }
-        }
+        PositionsTotalBar(total, unrealised, breakdown) { breakdown = !breakdown }
     }
     sel?.let { p -> val sym = p.instrumentId; val lists by vm.watchlists.collectAsState(); val holder = lists.firstOrNull { w -> w.items.any { it.symbol == sym } }
         DisposableEffect(sym) { vm.subscribe("position_sheet", setOf(sym)); onDispose { vm.unsubscribe("position_sheet") } } // a closed position isn't otherwise streamed
@@ -243,6 +242,74 @@ fun PositionsScreen(vm: AppVM, nav: Nav) {
         text = { Text("${open.size} open ${if (open.size == 1) "position" else "positions"} will be closed at market price.") },
         confirmButton = { TextButton({ confirmExitAll = false; open.forEach(vm::closePosition) }, Modifier.testTag("confirm_exit_all")) { Text("Exit all") } },
         dismissButton = { TextButton({ confirmExitAll = false }) { Text("Cancel") } })
+}
+
+/**
+ * Today's Total, pinned above the bottom bar: pale green on a profit, pale red on a loss, cream with an amber tick at ₹0.00
+ * (no positions, or a flat book). Tapping it shows realised and unrealised.
+ */
+@Composable
+private fun PositionsTotalBar(total: BigDecimal, unrealised: BigDecimal, breakdown: Boolean, onToggle: () -> Unit) {
+    val tint = when (total.signum()) { 1 -> gainTint(); -1 -> lossTint(); else -> flatTint() }
+    Column(Modifier.fillMaxWidth().background(tint).clickable(onClick = onToggle).padding(start = 10.25.dp, end = 14.dp).testTag("positions_total_bar")) {
+        if (breakdown) Column(Modifier.padding(start = 6.dp, end = 2.dp, top = 8.dp)) { StatRow("Realised today", Fmt.signed(total - unrealised)); StatRow("Unrealised", Fmt.signed(unrealised)) }
+        Row(Modifier.height(40.5.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The tick: green, red on a loss (like the card P&L), amber at ₹0.00. A 15.86 dp disc 0.25 dp below the row's middle with a
+            // small white check, fitted to the reference's pixels (narrower and thinner than Material's CheckCircle).
+            val tickInk = when (total.signum()) { -1 -> AssetLoss; 0 -> FlatTick; else -> AssetGain }
+            androidx.compose.foundation.Canvas(Modifier.size(19.5.dp).testTag("positions_total_tick")) {
+                val c = center.copy(y = center.y + 0.25.dp.toPx()); fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(c.x + x.dp.toPx(), c.y + y.dp.toPx())
+                drawCircle(tickInk, 7.93.dp.toPx(), c)
+                drawPath(androidx.compose.ui.graphics.Path().apply { p(-3.44f, -0.06f).let { moveTo(it.x, it.y) }; p(-1.19f, 1.93f).let { lineTo(it.x, it.y) }; p(3.44f, -2.36f).let { lineTo(it.x, it.y) } },
+                    Color.White, style = androidx.compose.ui.graphics.drawscope.Stroke(1.45.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
+            Spacer(Modifier.width(1.75.dp))
+            Text("Total", fontSize = 14.sp, lineHeight = 20.sp, color = titleInk(), modifier = Modifier.weight(1f).offset(y = (-0.2).dp))
+            // "+ ₹10,63,365.00": a space after the sign here, unlike the cards. The bar's tint shows profit or loss.
+            Text((when (total.signum()) { 1 -> "+ "; -1 -> "- "; else -> "" }) + Fmt.rupee(total.abs()), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = titleInk(), modifier = Modifier.offset(y = (-0.2).dp).testTag("positions_total"))
+            Spacer(Modifier.width(6.dp))
+            Icon(if (breakdown) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, if (breakdown) "Hide breakdown" else "Show breakdown", Modifier.size(20.dp), tint = titleInk())
+        }
+    }
+}
+
+/** The amber tick of a ₹0.00 Total. */
+private val FlatTick = Color(0xFFF8BA4D)
+/** The light inks of the empty-positions drawing: outlines, lines and button; the tilted sheet's rim and face; the faint block. */
+private val ArtLine = Color(0xFFD1D8F5); private val ArtSheetRim = Color(0xFFE8EBFA); private val ArtSheet = Color(0xFFEEF0FF); private val ArtFaint = Color(0xFFFAFBFF)
+/** Its colours: the bars' orange and yellow, and the small ring, triangle and plus ([Accent] at 81%). */
+private val ArtOrange = Color(0xFFF58752); private val ArtYellow = Color(0xFFF8BE50); private val ArtDeco = Color(0xFF647AE0)
+
+/**
+ * The empty Positions drawing, 76 x 63 dp: a report card (a framed bar chart with a rising arrow, a few lines and a button) with a
+ * pale sheet tilted behind it, and four specks around. Drawn on a 152 x 126 grid, one unit per screen pixel at 2 px/dp, so the hairlines
+ * fall on the same pixels as in the reference.
+ */
+@Composable
+private fun NoPositionsArt() = androidx.compose.foundation.Canvas(Modifier.size(76.dp, 63.dp)) {
+    val k = size.width / 152f
+    fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * k, y * k)
+    fun sz(w: Float, h: Float) = androidx.compose.ui.geometry.Size(w * k, h * k)
+    fun box(c: Color, x0: Float, y0: Float, x1: Float, y1: Float, r: Float = 0f) = drawRoundRect(c, o(x0, y0), sz(x1 - x0, y1 - y0), androidx.compose.ui.geometry.CornerRadius(r * k))
+    fun line(c: Color, w: Float, vararg p: Float) = drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(p[0] * k, p[1] * k); for (i in 2 until p.size step 2) lineTo(p[i] * k, p[i + 1] * k) },
+        c, style = androidx.compose.ui.graphics.drawscope.Stroke(w * k, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    // The sheet behind, turned 23° clockwise about its top-right corner; only the wedge right of the card shows.
+    val corner = o(140.2f, 33.9f)
+    rotate(23f, corner) { box(ArtSheetRim, 74.2f, 33.9f, 140.2f, 123.9f); box(ArtSheet, 74.2f, 38.5f, 135.6f, 123.9f) }
+    // The card: white, with a hairline rim; the chart frame inside it.
+    box(Color.White, 28.6f, 5.24f, 119.55f, 124.76f, 1.5f)
+    drawRoundRect(ArtLine, o(29.1f, 5.74f), sz(89.94f, 118.52f), androidx.compose.ui.geometry.CornerRadius(k), style = androidx.compose.ui.graphics.drawscope.Stroke(k))
+    drawRoundRect(ArtLine, o(35.26f, 12.76f), sz(77.69f, 54f), androidx.compose.ui.geometry.CornerRadius(0.5f * k), style = androidx.compose.ui.graphics.drawscope.Stroke(k))
+    box(Accent, 54f, 45f, 59f, 59f); box(ArtOrange, 64.9f, 37.93f, 71.1f, 59.1f); box(ArtYellow, 76.9f, 39.93f, 82.07f, 59.1f); box(Accent, 88f, 31f, 93f, 59f)
+    line(Accent, 1.6f, 54f, 38.6f, 73.5f, 26.5f, 77f, 29.8f, 89.6f, 21.4f); line(Accent, 1.6f, 85f, 21f, 90f, 21f, 90f, 26f)
+    // Text lines and the button under the chart.
+    box(ArtFaint, 35f, 71f, 64f, 77f); box(ArtLine, 90f, 73f, 113f, 74f); box(ArtLine, 36f, 81f, 47f, 83f)
+    box(ArtLine, 36f, 85f, 65f, 86f); box(ArtLine, 36f, 89f, 60f, 90f); box(ArtLine, 35f, 97f, 113f, 117f, 1.5f)
+    // Specks: a ring top left, a triangle top right, a plus on the left, a yellow diamond bottom left.
+    drawCircle(ArtDeco, 1.75f * k, o(7.1f, 4.9f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.28f * k))
+    line(ArtDeco, 1.25f, 147.5f, 12.3f, 149.9f, 15.6f, 145.3f, 15.6f, 147.5f, 12.3f)
+    box(ArtDeco, 22f, 57f, 25f, 58f); box(ArtDeco, 23f, 56f, 24f, 59f)
+    rotate(30f, o(4.67f, 98f)) { drawRect(ArtYellow, o(3.17f, 96.5f), sz(3f, 3f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.1f * k)) }
 }
 
 private fun signedRupee(v: BigDecimal) = (if (v.signum() > 0) "+" else "") + Fmt.rupee(v)
@@ -337,6 +404,8 @@ private val ChipInk = Color(0xFF1E2630)
 /** Chip and Total-bar tints in the light theme: the gain green and loss red at 12.5% on white, and the pale page grey behind CF. */
 @Composable private fun gainTint() = if (androidx.compose.foundation.isSystemInDarkTheme()) AssetGain.copy(alpha = 0.22f) else Color(0xFFDFF2EE)
 @Composable private fun lossTint() = if (androidx.compose.foundation.isSystemInDarkTheme()) AssetLoss.copy(alpha = 0.22f) else Color(0xFFF9E8E8)
+/** The Total bar's cream at ₹0.00 (the amber tick's tint in the dark theme). */
+@Composable private fun flatTint() = if (androidx.compose.foundation.isSystemInDarkTheme()) FlatTick.copy(alpha = 0.22f) else Color(0xFFFFF7EA)
 @Composable private fun cfTint() = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFFD5D9E2) else Color(0xFFF5F6FB)
 
 private enum class HoldTab(val label: String) { OVERVIEW("Overview"), EQUITY("Equity"), FUNDS("Mutual Funds"), PICKS("Investment Picks") }
