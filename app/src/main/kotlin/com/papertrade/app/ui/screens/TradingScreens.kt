@@ -608,37 +608,38 @@ private fun WealthCard(current: BigDecimal, invested: BigDecimal, today: BigDeci
 /**
  * Equity tab: the summary card for stocks alone (with ANALYZE) on white, then on a pale page a search box with a filter button, one
  * raised card per stock held ("qty X ATP avg", P&L with %, LTP with the day's %), closed stocks faded under INACTIVE STOCKS, and the
- * look-only TPIN strip pinned at the bottom.
+ * look-only TPIN strip pinned at the bottom. The filter button opens the Sort By / Filter By sheet; its choices last until the app closes.
  */
 @Composable
 private fun EquityTab(holdings: List<Position>, stats: Map<String, HoldingStats>, eq: AssetSum, quotes: Map<String, com.papertrade.app.data.market.MarketQuote>, v: PortfolioValuation?, hidden: Boolean, onEye: () -> Unit,
                       nav: Nav, onSoon: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    fun name(p: Position) = p.instrumentId.substringAfter(':').removeSuffix("-EQ")
-    val shown = holdings.filter { query.isBlank() || name(it).contains(query.trim(), ignoreCase = true) }
-    val active = shown.filter { it.isOpen }; val inactive = shown.filter { !it.isOpen }
+    var query by rememberSaveable { mutableStateOf("") }; var sheet by remember { mutableStateOf(false) }; val view = equityView
+    val rows = holdings.map { p -> eqRow(p, quotes[p.instrumentId], stats[p.instrumentId]) }
+    val shown = rows.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+    // Filters pick among the stocks held; closed stocks are hidden while any filter is on.
+    val active = sortRows(shown.filter { it.p.isOpen && passes(it, view.filters) }, view.sort)
+    val inactive = if (view.filters.isEmpty()) sortRows(shown.filter { !it.p.isOpen }, view.sort) else emptyList()
     val ink = cardInk(); val label = labelInk()
-    // One stock: 72.5 dp tall, the two lines sitting below the middle as in the reference.
-    val stockCard: @Composable (Position) -> Unit = { p ->
-        val q = quotes[p.instrumentId]; val st = stats[p.instrumentId]; val atp = st?.atp ?: p.avgPrice
-        val cost = st?.invested ?: Dec.money(p.avgPrice * BigDecimal(p.quantity))
-        val pnl = if (p.isOpen) Dec.money((q?.ltp ?: atp) * BigDecimal(p.quantity)) - cost else p.realizedGross
-        val pnlPct = if (p.isOpen && cost.signum() != 0) Dec.div(pnl * BigDecimal(100), cost) else null
-        val day = q?.changePct ?: q?.prevClose?.takeIf { it.signum() != 0 }?.let { pc -> Dec.div((q.ltp - pc) * BigDecimal(100), pc) }
+    // One stock: 72.5 dp tall, the two lines sitting below the middle as in the reference. Detailed view adds an Invested / Current line.
+    val stockCard: @Composable (EqRow) -> Unit = { r -> val p = r.p
         Card(Modifier.padding(horizontal = 8.dp, vertical = 4.5.dp).fillMaxWidth().alpha(if (p.isOpen) 1f else 0.5f).clickable { if (p.isOpen) nav.holding(p.instrumentId) else nav.stock(p.instrumentId) }.testTag("holding_${p.instrumentId}"),
             shape = RoundedCornerShape(6.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 19.dp, bottom = 10.5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name(p), fontSize = 16.sp, lineHeight = 20.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(if (hidden) "₹ ••••" else Fmt.rupee(pnl), fontSize = 16.sp, lineHeight = 20.sp, color = pnlInk(pnl, ink), maxLines = 1)
-                    pnlPct?.let { Text(" (" + Fmt.pct(it) + ")", fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.padding(start = 1.dp)) }
+                    Text(r.name, fontSize = 16.sp, lineHeight = 20.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(if (hidden) "₹ ••••" else Fmt.rupee(r.pnl), fontSize = 16.sp, lineHeight = 20.sp, color = pnlInk(r.pnl, ink), maxLines = 1)
+                    r.pnlPct?.let { Text(" (" + Fmt.pct(it) + ")", fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.padding(start = 1.dp)) }
                 }
                 Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${p.quantity} X ", fontSize = 12.sp, lineHeight = 16.sp, color = ink); Text("ATP ", fontSize = 12.sp, lineHeight = 16.sp, color = label)
-                    Text(Fmt.rupee(atp), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text(Fmt.rupee(r.atp), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.weight(1f))
                     Text("LTP ", fontSize = 12.sp, lineHeight = 16.sp, color = label)
-                    Text(Fmt.rupee(q?.ltp), fontSize = 12.sp, lineHeight = 16.sp, color = pnlInk(day, ink))
-                    day?.let { Text(" (" + Fmt.pct(it) + ")", fontSize = 12.sp, lineHeight = 16.sp, color = ink) }
+                    Text(Fmt.rupee(r.ltp), fontSize = 12.sp, lineHeight = 16.sp, color = pnlInk(r.day, ink))
+                    r.day?.let { Text(" (" + Fmt.pct(it) + ")", fontSize = 12.sp, lineHeight = 16.sp, color = ink) }
+                }
+                if (view.detailed && p.isOpen) Row(Modifier.padding(top = 6.dp).testTag("detail_${p.instrumentId}"), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Invested ", fontSize = 12.sp, lineHeight = 16.sp, color = label); Text(if (hidden) "₹ ••••" else Fmt.rupee(r.cost), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1, modifier = Modifier.weight(1f))
+                    Text("Current ", fontSize = 12.sp, lineHeight = 16.sp, color = label); Text(if (hidden) "₹ ••••" else Fmt.rupee(r.value), fontSize = 12.sp, lineHeight = 16.sp, color = ink, maxLines = 1)
                 }
             }
         }
@@ -657,21 +658,226 @@ private fun EquityTab(holdings: List<Position>, stats: Map<String, HoldingStats>
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent), modifier = Modifier.fillMaxWidth().testTag("equity_search"))
                     }
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Box(Modifier.size(48.dp).clickable(onClick = onSoon).testTag("equity_filter"), contentAlignment = Alignment.Center) { FilterIcon() }
+                    Box(Modifier.size(48.dp).clickable { sheet = true }.testTag("equity_filter"), contentAlignment = Alignment.Center) { FilterIcon() }
                 }
             }
-            items(active, key = { it.instrumentId }) { p -> stockCard(p) }
+            items(active, key = { it.p.instrumentId }) { r -> stockCard(r) }
             if (inactive.isNotEmpty()) {
                 item(key = "inactive_header") { Text("INACTIVE STOCKS", fontSize = 14.sp, lineHeight = 18.sp, color = label, modifier = Modifier.padding(start = 14.dp, top = 15.dp, bottom = 7.5.dp).testTag("inactive_header")) }
-                items(inactive, key = { it.instrumentId }) { p -> stockCard(p) }
+                items(inactive, key = { it.p.instrumentId }) { r -> stockCard(r) }
             }
-            if (shown.isEmpty()) item(key = "none") { Text("No stocks match", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            if (active.isEmpty() && inactive.isEmpty()) item(key = "none") { Text("No stocks match", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
         }
         // Pinned reminder strip, as in the reference. Look only for now.
         Row(Modifier.fillMaxWidth().height(39.5.dp).background(TpinBg).clickable(onClick = onSoon).padding(start = 17.dp, end = 21.5.dp, top = 2.dp).testTag("tpin_strip"), verticalAlignment = Alignment.CenterVertically) {
             TpinMark(); Spacer(Modifier.width(8.5.dp))
             Text("Sell stocks without entering TPIN every time", fontSize = 12.sp, lineHeight = 16.sp, color = TpinInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Chevron()
+        }
+    }
+    if (sheet) EquitySortSheet(view, rows.filter { it.p.isOpen }, { equityView = it; sheet = false }) { sheet = false }
+}
+
+/** One Equity row's numbers, worked out once for its card, the sort and the filters. A closed stock's P&L is what it realised. */
+private class EqRow(val p: Position, val name: String, val atp: BigDecimal, val cost: BigDecimal, val value: BigDecimal, val pnl: BigDecimal, val pnlPct: BigDecimal?, val day: BigDecimal?, val ltp: BigDecimal?)
+
+private fun eqRow(p: Position, q: com.papertrade.app.data.market.MarketQuote?, st: HoldingStats?): EqRow {
+    val atp = st?.atp ?: p.avgPrice; val cost = st?.invested ?: Dec.money(p.avgPrice * BigDecimal(p.quantity)); val value = Dec.money((q?.ltp ?: atp) * BigDecimal(p.quantity))
+    val pnl = if (p.isOpen) value - cost else p.realizedGross
+    val pnlPct = if (p.isOpen && cost.signum() != 0) Dec.div(pnl * BigDecimal(100), cost) else null
+    val day = q?.changePct ?: q?.prevClose?.takeIf { it.signum() != 0 }?.let { pc -> Dec.div((q.ltp - pc) * BigDecimal(100), pc) }
+    return EqRow(p, p.instrumentId.substringAfter(':').removeSuffix("-EQ"), atp, cost, value, pnl, pnlPct, day, q?.ltp)
+}
+
+/** Sort choices in the sheet's order, two per group: A to Z / Z to A, then High to Low / Low to High for each number. */
+private enum class EqSort(val group: Int, val desc: Boolean) { AZ(0, false), ZA(0, true), LTP_HL(1, true), LTP_LH(1, false), VAL_HL(2, true), VAL_LH(2, false), PCT_HL(3, true), PCT_LH(3, false),
+    ATP_HL(4, true), ATP_LH(4, false), INV_HL(5, true), INV_LH(5, false), MV_HL(6, true), MV_LH(6, false) }
+
+/** Filter choices; [cat] is the left-rail section. Choices in one section widen the list (any of them), sections narrow it (all of them). */
+private enum class EqFilter(val cat: Int, val label: String, val test: (EqRow) -> Boolean) {
+    GAINERS(0, "Gainers", { (it.day ?: BigDecimal.ZERO).signum() > 0 }), LOSERS(0, "Losers", { (it.day ?: BigDecimal.ZERO).signum() < 0 }),
+    GAIN(1, "Gain", { it.pnl.signum() > 0 }), LOSS(1, "Loss", { it.pnl.signum() < 0 }), DELIVERY(2, "Delivery", { true })
+}
+
+private data class EquityView(val sort: EqSort = EqSort.AZ, val detailed: Boolean = false, val filters: Set<EqFilter> = emptySet())
+
+/** The Equity tab's sort, filters and Detailed view: kept while the app runs, not saved. */
+private var equityView by mutableStateOf(EquityView())
+
+private fun passes(r: EqRow, f: Set<EqFilter>) = f.groupBy { it.cat }.values.all { g -> g.any { it.test(r) } }
+
+/** Sorts by the chosen number, ties by name; rows without that number (no quote yet) go last either way. */
+private fun sortRows(rows: List<EqRow>, s: EqSort): List<EqRow> {
+    val byName = compareBy<EqRow, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+    if (s.group == 0) return rows.sortedWith(if (s.desc) byName.reversed() else byName)
+    val key: (EqRow) -> BigDecimal? = when (s.group) { 1 -> { r -> r.day }; 2 -> { r -> r.pnl }; 3 -> { r -> r.pnlPct }; 4 -> { r -> r.atp }; 5 -> { r -> r.cost }; else -> { r -> r.value } }
+    val (has, none) = rows.partition { key(it) != null }
+    val num = Comparator<EqRow> { a, b -> key(a)!!.compareTo(key(b)!!) }
+    return has.sortedWith((if (s.desc) num.reversed() else num).then(byName)) + none.sortedWith(byName)
+}
+
+private val SortGroups = listOf("Alphabetical Order", "LTP Change (%)", "Overall Gain & Loss (Value)", "Overall Gain & Loss (Percent)", "Average Traded Price (ATP)", "Invested Value", "Market Value")
+private val FilterCats = listOf("Price Movement", "Unrealised Gain/\nLoss", "Product Type", "Market Cap", "Sector")
+private val SheetLine = Color(0xFFEAEBF0)
+private val ToggleTrack = Color(0xFFF5F6FA)
+private val ToggleRing = Color(0xFFC2C5CC)
+private val BoxInk = Color(0xFF46505C)
+@Composable private fun sheetLine() = if (androidx.compose.foundation.isSystemInDarkTheme()) MaterialTheme.colorScheme.outlineVariant else SheetLine
+@Composable private fun sortIconInk() = if (androidx.compose.foundation.isSystemInDarkTheme()) MaterialTheme.colorScheme.onSurface else Color(0xFF25313F)
+@Composable private fun sheetStrongInk() = if (androidx.compose.foundation.isSystemInDarkTheme()) MaterialTheme.colorScheme.onSurface else Color(0xFF121A24)
+@Composable private fun railInk() = if (androidx.compose.foundation.isSystemInDarkTheme()) MaterialTheme.colorScheme.onSurface else Color(0xFF293445)
+
+/**
+ * Sort By / Filter By sheet from the Equity filter button, 567 dp tall (less on short screens), white with 16 dp top corners over a dark
+ * slate scrim. Sort By: a pinned Detailed view switch, then seven groups of two choices. Filter By: sections on a pale left rail, their
+ * choices with a count of matching stocks on the right. RESET puts every choice back to its default; APPLY uses them and closes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EquitySortSheet(start: EquityView, held: List<EqRow>, onApply: (EquityView) -> Unit, onClose: () -> Unit) {
+    var pend by remember { mutableStateOf(start) }; var tab by remember { mutableIntStateOf(0) }; var cat by remember { mutableIntStateOf(0) }
+    val ink = slateInk(); val strong = sheetStrongInk(); val line = sheetLine()
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
+        shape = androidx.compose.ui.graphics.RectangleShape, tonalElevation = 0.dp, dragHandle = null, scrimColor = Color(0xF5222C3A), contentWindowInsets = { WindowInsets(0) }) {
+        // Light status bar icons over the dark scrim, as in the reference (the sheet's window would keep them dark in the light theme).
+        val view = androidx.compose.ui.platform.LocalView.current
+        SideEffect { (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars = false } }
+        BoxWithConstraints {
+            val bars = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val h = if (maxHeight == androidx.compose.ui.unit.Dp.Infinity) 567.dp else minOf(567.dp, maxHeight - bars - 56.dp)
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).navigationBarsPadding().height(h).testTag("equity_sheet")) {
+                // Two tabs over the inner 328 dp; the selected one is blue with a 120 x 3 dp bar under it. As in the reference, "Sort By" stays semibold when not selected.
+                Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp)) {
+                    listOf("Sort By", "Filter By").forEachIndexed { i, t -> val on = tab == i
+                        Box(Modifier.weight(1f).fillMaxHeight().clickable { tab = i }.testTag("sheet_tab_$i")) {
+                            Text(t, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = if (on || i == 0) FontWeight.SemiBold else FontWeight.Normal, color = if (on) Accent else tabInk(), modifier = Modifier.align(Alignment.TopCenter).paddingFromBaseline(top = 29.5.dp))
+                            if (on) Box(Modifier.align(Alignment.BottomCenter).size(120.dp, 3.dp).background(Accent))
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 2.dp, color = line)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (tab == 0) Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxWidth().height(48.dp).clickable { pend = pend.copy(detailed = !pend.detailed) }.testTag("detailed_view")) {
+                            SortIcon(0, Modifier.offset(x = 16.dp, y = 9.47.dp))
+                            Text("Detailed view", fontSize = 16.sp, lineHeight = 20.sp, color = strong, modifier = Modifier.padding(start = 56.dp).paddingFromBaseline(top = 29.47.dp))
+                            SheetSwitch(pend.detailed, Modifier.align(Alignment.TopEnd).padding(top = 14.5.dp, end = 17.dp))
+                        }
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 1.dp, color = line)
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                            SortGroups.forEachIndexed { g, title ->
+                                Box(Modifier.fillMaxWidth().height(96.5.dp)) {
+                                    SortIcon(g + 1, Modifier.offset(x = 16.dp, y = 21.dp))
+                                    Text(title, fontSize = 16.sp, lineHeight = 20.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 56.dp, end = 16.dp).paddingFromBaseline(top = 41.dp))
+                                    Row(Modifier.padding(start = 56.dp, end = 16.dp, top = 57.25.dp).height(39.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        listOf(EqSort.values()[2 * g], EqSort.values()[2 * g + 1]).forEach { s ->
+                                            val on = pend.sort == s; val shape = RoundedCornerShape(4.dp)
+                                            Box(Modifier.weight(1f).fillMaxHeight().clip(shape).border(1.dp, if (on) Accent else line, shape).clickable { pend = pend.copy(sort = s) }.testTag("sort_${s.name}")) {
+                                                Text(if (g == 0) (if (s.desc) "Z to A" else "A to Z") else if (s.desc) "High to Low" else "Low to High", fontSize = 14.sp, lineHeight = 18.sp, color = if (on) Accent else strong,
+                                                    modifier = Modifier.align(Alignment.TopCenter).paddingFromBaseline(top = 24.8.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else Row(Modifier.fillMaxSize()) {
+                        // Sections 43 dp apart, baseline to baseline; the selected one is blue with a 2 x 16 dp bar on the rail's right edge.
+                        Column(Modifier.width(144.dp).fillMaxHeight().background(paleBg()).verticalScroll(rememberScrollState())) {
+                            Spacer(Modifier.height(21.43.dp))
+                            FilterCats.forEachIndexed { i, t -> val on = cat == i
+                                Box(Modifier.fillMaxWidth().clickable { cat = i }.testTag("filter_cat_$i")) {
+                                    Text(t, fontSize = 14.sp, lineHeight = 18.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) Accent else railInk(),
+                                        modifier = Modifier.padding(start = 16.dp, end = 8.dp).paddingFromBaseline(top = 21.5.dp, bottom = 21.5.dp))
+                                    if (on) Box(Modifier.align(Alignment.TopEnd).padding(top = 8.07.dp).size(2.dp, 16.dp).background(Accent, RoundedCornerShape(1.dp)))
+                                }
+                            }
+                        }
+                        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 17.dp)) {
+                            val opts = EqFilter.values().filter { it.cat == cat }
+                            if (opts.isEmpty()) Text((if (cat == 3) "Market cap" else "Sector") + " details aren't available yet.", fontSize = 14.sp, lineHeight = 20.sp, color = subInk(),
+                                modifier = Modifier.padding(start = 19.dp, end = 16.dp, top = 6.dp).testTag("filter_none"))
+                            opts.forEach { f -> val on = f in pend.filters; val n = held.count(f.test)
+                                Box(Modifier.fillMaxWidth().height(40.dp).clickable { pend = pend.copy(filters = if (on) pend.filters - f else pend.filters + f) }.testTag("filter_${f.name}")) {
+                                    SheetCheck(on, Modifier.padding(start = 19.dp, top = 6.dp))
+                                    Text(f.label, fontSize = 14.sp, lineHeight = 18.sp, color = strong, modifier = Modifier.padding(start = 47.5.dp).paddingFromBaseline(top = 20.49.dp))
+                                    Box(Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 16.dp).height(22.dp).clip(RoundedCornerShape(1.5.dp)).background(ToggleTrack.takeUnless { androidx.compose.foundation.isSystemInDarkTheme() } ?: MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 4.dp)) {
+                                        Text("$n " + (if (n == 1) "Stock" else "Stocks"), fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, color = tabInk(), modifier = Modifier.paddingFromBaseline(top = 14.99.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // RESET and APPLY, 51.5 dp tall with 7.75 dp above and below.
+                Row(Modifier.fillMaxWidth().height(67.dp).background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 7.75.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    listOf("RESET" to false, "APPLY" to true).forEach { (t, solid) -> val shape = RoundedCornerShape(4.dp)
+                        Box(Modifier.weight(1f).fillMaxHeight().clip(shape).background(if (solid) Accent else Color.Transparent).border(1.dp, Accent, shape)
+                            .clickable { if (solid) onApply(pend) else pend = EquityView() }.testTag("sheet_${t.lowercase()}")) {
+                            Text(t, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = if (solid) Color.White else Accent, modifier = Modifier.align(Alignment.TopCenter).paddingFromBaseline(top = 31.22.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Detailed view switch: a pale 35 x 19 dp pill with a grey ring knob at the left when off; blue with the knob at the right when on. */
+@Composable
+private fun SheetSwitch(on: Boolean, modifier: Modifier) = androidx.compose.foundation.Canvas(modifier.size(35.dp, 19.dp)) {
+    drawRoundRect(if (on) Accent.copy(alpha = 0.3f) else ToggleTrack, cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+    val r = 7.5.dp.toPx(); val c = androidx.compose.ui.geometry.Offset(if (on) size.width - 2.dp.toPx() - r else 2.dp.toPx() + r, size.height / 2)
+    drawCircle(if (on) Accent else ToggleRing, r, c); drawCircle(if (on) Color.White else Color(0xFFF5F6FB), r - 4.dp.toPx(), c)
+}
+
+/** Filter choice box: 18 dp, a 2 dp dark rim; checked, it fills blue with a white tick. */
+@Composable
+private fun SheetCheck(on: Boolean, modifier: Modifier) { val rim = if (androidx.compose.foundation.isSystemInDarkTheme()) MaterialTheme.colorScheme.onSurfaceVariant else BoxInk
+    androidx.compose.foundation.Canvas(modifier.size(18.dp)) {
+        val w = 2.dp.toPx(); val rad = androidx.compose.ui.geometry.CornerRadius(1.5.dp.toPx())
+        if (on) {
+            drawRoundRect(Accent, cornerRadius = rad); fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)
+            drawPath(androidx.compose.ui.graphics.Path().apply { p(0.22f, 0.52f).let { moveTo(it.x, it.y) }; p(0.42f, 0.71f).let { lineTo(it.x, it.y) }; p(0.78f, 0.32f).let { lineTo(it.x, it.y) } }, Color.White,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(w, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        } else drawRoundRect(rim, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w), rad, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+    }
+}
+
+/**
+ * The sheet's line icons, traced from the reference at 2 px per dp (numbers below are in those px): each sits on a 24 dp box whose top is
+ * 20 dp above its label's baseline. 0 layers (Detailed view), 1 A-Z, 2 calendar with %, 3 down and up arrows, 4 %, 5 bell curve,
+ * 6 calendar with ₹, 7 board with ₹.
+ */
+@Composable
+private fun SortIcon(kind: Int, modifier: Modifier) { val ink = sortIconInk()
+    androidx.compose.foundation.Canvas(modifier.size(24.dp)) {
+        val s = size.width / 48f; fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * s, y * s)
+        fun stroke(w: Float, round: Boolean) = androidx.compose.ui.graphics.drawscope.Stroke(w * s, cap = if (round) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        fun line(w: Float, round: Boolean, vararg p: Float) = drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(p[0] * s, p[1] * s); var i = 2; while (i < p.size) { lineTo(p[i] * s, p[i + 1] * s); i += 2 } }, ink, style = stroke(w, round))
+        fun ring(x: Float, y: Float, r: Float, w: Float) = drawCircle(ink, r * s, o(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(w * s))
+        fun frame(l: Float, t: Float, r: Float, b: Float, rad: Float, w: Float) = drawRoundRect(ink, o(l, t), androidx.compose.ui.geometry.Size((r - l) * s, (b - t) * s), androidx.compose.ui.geometry.CornerRadius(rad * s), style = androidx.compose.ui.graphics.drawscope.Stroke(w * s))
+        fun bar(l: Float, t: Float, r: Float, b: Float) = drawRect(ink, o(l, t), androidx.compose.ui.geometry.Size((r - l) * s, (b - t) * s))
+        // ₹: two bars, the bowl coming down from the top bar and turning left, and the leg.
+        fun rupee(l: Float, r: Float, b1: Float, b2: Float, bw: Float, bx: Float, bt: Float, bb: Float, bl: Float, kw: Float, lx0: Float, ly0: Float, lx1: Float, ly1: Float, lw: Float) {
+            line(bw, false, l, b1, r, b1); line(bw, false, l, b2, r, b2)
+            line(kw, false, bx, bt, bx, bb - 2.2f, bx - 0.9f, bb - 0.6f, bx - 2.6f, bb, bl, bb); line(lw, false, lx0, ly0, lx1, ly1)
+        }
+        when (kind) {
+            0 -> { line(2.98f, true, 25f, 13.06f, 42f, 23.06f, 25f, 33.06f, 8f, 23.06f, 25f, 13.06f); line(2.98f, true, 8f, 30.06f, 25f, 40.06f, 42f, 30.06f); line(2.98f, true, 8f, 37.06f, 25f, 47.06f, 42f, 37.06f) }
+            1 -> { line(3.05f, false, 5.83f, 41.52f, 13.25f, 18.95f); line(3.05f, false, 13.25f, 18.95f, 21.3f, 41.52f); line(3f, false, 8.46f, 33.52f, 18.45f, 33.52f); bar(22.5f, 27.02f, 27.25f, 30.02f)
+                bar(28f, 18.64f, 43.7f, 21.66f); bar(28f, 37.81f, 43.7f, 40.83f); line(3f, false, 42.56f, 20.15f, 29.3f, 39.32f) }
+            2 -> { frame(6f, 16.02f, 42f, 50.08f, 4.25f, 3f); line(2.9f, true, 16f, 12.02f, 16f, 18.02f); line(2.9f, true, 32f, 12.02f, 32f, 18.02f)
+                ring(17f, 27.02f, 3.1f, 3.2f); ring(31f, 41.02f, 3.1f, 3.2f); line(3.3f, true, 32.17f, 26.02f, 15.89f, 42.22f) }
+            3 -> { line(3f, true, 15f, 19.02f, 15f, 42.19f); line(3f, true, 9.01f, 35.97f, 15f, 42.19f, 20.99f, 35.97f); line(3f, true, 33f, 43.02f, 33f, 19.96f); line(3f, true, 27.01f, 26.04f, 33f, 19.96f, 38.99f, 26.04f) }
+            4 -> { ring(14.36f, 20.42f, 4.38f, 3.47f); ring(33.6f, 39.62f, 4.38f, 3.47f); line(3.38f, false, 36.85f, 17.17f, 10.71f, 43.37f) }
+            5 -> { drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(10.84f * s, 45.06f * s); cubicTo(13.46f * s, 29.94f * s, 17.31f * s, 15.02f * s, 24.17f * s, 15.02f * s); cubicTo(30.72f * s, 15.02f * s, 35.86f * s, 29.94f * s, 37.86f * s, 45.06f * s) }, ink, style = stroke(3f, false))
+                line(3f, true, 2.85f, 44.94f, 45.16f, 44.94f); line(3f, true, 2.3f, 39.68f, 4.45f, 43.73f); line(3f, true, 44.7f, 39.68f, 43.23f, 43.73f)
+                for (i in 0..5) { val x = 4f + 8f * i; line(3.1f, true, x - 1f, 29.04f, x + 1f, 29.04f) } }
+            6 -> { frame(3.7f, 12.66f, 44.3f, 52.21f, 3.4f, 3.6f); line(3.52f, true, 15.02f, 7.81f, 15.02f, 14.33f); line(3.52f, true, 32.94f, 7.81f, 32.94f, 14.33f)
+                rupee(17.3f, 30.7f, 24.46f, 28.96f, 2.3f, 25.59f, 25.06f, 32.85f, 17.5f, 2.55f, 18.2f, 32.86f, 28.31f, 41.96f, 2.38f) }
+            else -> { frame(3.5f, 13.44f, 43.05f, 45.18f, 2.32f, 3.55f); line(3.6f, true, 23.43f, 8.34f, 23.43f, 13.44f); line(3.5f, true, 12.19f, 47.54f, 9.38f, 51.79f); line(3.5f, true, 34.19f, 47.54f, 37.06f, 51.79f)
+                rupee(16.3f, 29.5f, 22.16f, 26.29f, 2.1f, 24.95f, 22.54f, 30.1f, 16.75f, 2.45f, 16.67f, 30.12f, 26.93f, 39.29f, 2.4f) }
         }
     }
 }
