@@ -155,6 +155,16 @@ class AppVM(private val c: AppContainer) : ViewModel() {
             }
         }
     }
+    // Each index's nearest chain is read once a live provider answers, so there is a saved copy to show later even for a chain
+    // never opened (no login, offline). A failed read is retried a minute later; no network is used without a login.
+    init {
+        viewModelScope.launch {
+            c.hub.provider.collectLatest { p ->
+                val saver = p as? CachedProvider ?: return@collectLatest
+                Underlying.values().forEach { u -> while (true) { c.hub.foreground.first { it }; if (saver.saveNearestChain(u)) break; delay(60_000) } }
+            }
+        }
+    }
     suspend fun depth(symbol: String) = provider.value.depth(symbol)
     suspend fun search(q: String) = provider.value.searchEquities(q)
     suspend fun searchFutures(q: String) = provider.value.searchFutures(q)
