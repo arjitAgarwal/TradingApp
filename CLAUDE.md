@@ -63,8 +63,12 @@ places a real order or moves money. Network use is read-only market data.
   - Bring fixes into the UI branches by merging `version2` into them; never merge UI work back into `version2`.
   - When a fix is found while working on a UI branch, make it on `version2` and then merge it across.
   - `Angel_tmp`, `Angel_tmp_1` and `Angel_tmp_2` are the user's copies of `Angel` with their own commits on top.
-    Whenever anything is committed or merged into `Angel`, also merge `Angel` into all three and push them with `Angel`.
-    Never merge an `Angel_tmp*` branch back into `Angel` or `version2`.
+  - `Angel_algo` (cut from `Angel_tmp` on 2026-12-20) is where algo-trading features are built, on top of the existing
+    app. Algo work goes only there, never into `Angel`, the `Angel_tmp*` branches or `version2`. It builds its own app,
+    `com.papertrade.app.angelalgo` "Angel Algo". Paper trading only: an algo places virtual orders through the paper
+    engine, never real ones.
+  - Whenever anything is committed or merged into `Angel`, also merge `Angel` into all four (`Angel_tmp`, `Angel_tmp_1`,
+    `Angel_tmp_2`, `Angel_algo`) and push them with `Angel`. Never merge any of them back into `Angel` or `version2`.
 - "Generate the apk" means: build the debug APK and copy it to `C:\Users\Arjit\Desktop\Alpha\`, named after the branch:
   `alpha_vN.apk` from `version2`, `alpha_grow_vN.apk` from `grow`, `alpha_angel_vN.apk` from `Angel`. N is one more than
   the highest number already used by that prefix (each counts on its own). Never overwrite an existing APK. Each prefix
