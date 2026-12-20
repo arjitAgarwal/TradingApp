@@ -55,7 +55,7 @@ fun CenterMessage(title: String, body: String? = null, action: (() -> Unit)? = n
 @Composable
 fun <T> StateHost(state: UiState<T>, onRetry: (() -> Unit)? = null, content: @Composable (T) -> Unit) = when (state) {
     UiState.Loading -> Loading()
-    is UiState.Error -> CenterMessage(state.title ?: if (state.offline) "You're offline" else "Something went wrong", state.message, onRetry)
+    is UiState.Error -> {} // nothing saved to show and the read failed: stay empty rather than show the provider's error
     is UiState.Success -> content(state.data)
 }
 

@@ -301,7 +301,6 @@ private fun HoldingChart(provider: com.papertrade.app.data.market.MarketDataProv
                     }
                 }
                 closes != null -> Text("No prices for this range", fontSize = 12.sp, color = RangeGrey)
-                failed != null -> Text("Chart unavailable", fontSize = 12.sp, color = RangeGrey)
             }
         }
         Spacer(Modifier.height(25.dp))

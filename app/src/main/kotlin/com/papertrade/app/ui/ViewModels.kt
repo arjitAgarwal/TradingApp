@@ -120,7 +120,7 @@ class AppVM(private val c: AppContainer) : ViewModel() {
     fun editFund(code: String, units: BigDecimal, nav: BigDecimal, onDone: () -> Unit = {}) = viewModelScope.launch {
         runCatching { c.mutualFunds.update(code, units, nav) }.onSuccess { messages.tryEmit("Mutual fund updated"); onDone() }.onFailure { messages.tryEmit("Could not save: ${it.message}") }
     }
-    fun refreshFunds(force: Boolean = false) = viewModelScope.launch { c.mutualFunds.refreshNavs(force).onFailure { if (force) messages.tryEmit("NAV update failed: ${it.message}") } }
+    fun refreshFunds(force: Boolean = false) = viewModelScope.launch { c.mutualFunds.refreshNavs(force) } // a failed refresh keeps the last saved NAVs, quietly
     init { refreshFunds() }
 
     fun addToWatchlist(listId: Long, symbol: String, name: String) = viewModelScope.launch { c.watchlists.add(listId, symbol, name) }
@@ -170,6 +170,16 @@ class AppVM(private val c: AppContainer) : ViewModel() {
     /** One chain read for the WATCHLIST "Options" tab; its contracts become tradable and their quotes seed the hub. */
     suspend fun optionChain(u: Underlying, expiry: LocalDate?, strikesEachSide: Int = 10) = provider.value.optionChain(u, expiry, strikesEachSide).onSuccess { ch ->
         ch.rows.forEach { r -> listOfNotNull(r.call, r.put).forEach { s -> s.info?.let { c.contracts[s.symbol] = it }; c.hub.seed(s.quote) } }
+    }
+    // Each index's nearest chain is read once a live provider answers, so there is a saved copy to show later even for a chain
+    // never opened (no login, offline). A failed read is retried a minute later; no network is used without a login.
+    init {
+        viewModelScope.launch {
+            c.hub.provider.collectLatest { p ->
+                val saver = p as? CachedProvider ?: return@collectLatest
+                Underlying.values().forEach { u -> while (true) { c.hub.foreground.first { it }; if (saver.saveNearestChain(u)) break; delay(60_000) } }
+            }
+        }
     }
     suspend fun depth(symbol: String) = provider.value.depth(symbol)
     suspend fun search(q: String) = provider.value.searchEquities(q)

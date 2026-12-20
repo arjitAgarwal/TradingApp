@@ -75,7 +75,6 @@ fun StockScreen(c: AppContainer, vm: AppVM, symbol: String, nav: Nav) {
         info?.let { Text(it.name) }
         QuoteHeader(q, vm); ChartSection(c, symbol)
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) { StatRow("Open", Fmt.inr(q?.open)); StatRow("High", Fmt.inr(q?.high)); StatRow("Low", Fmt.inr(q?.low)); StatRow("Previous close", Fmt.inr(q?.prevClose)); StatRow("Bid / Ask", "${Fmt.inr(q?.bid)} / ${Fmt.inr(q?.ask)}") } }
-        err?.let { Text("Instrument metadata unavailable: $it", color = MaterialTheme.colorScheme.error) }
         val inList = lists.firstOrNull()?.items?.any { it.symbol == symbol } == true
         lists.firstOrNull()?.let { w -> info?.let { i -> OutlinedButton({ if (inList) vm.removeFromWatchlist(w.id, symbol) else vm.addToWatchlist(w.id, symbol, i.name) }) { Text(if (inList) "Remove from ${w.name}" else "Add to ${w.name}") } } }
         // The chain screen says so if this stock has no options (most aren't in F&O).
