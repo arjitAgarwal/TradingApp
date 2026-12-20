@@ -43,18 +43,6 @@ fun DemoBanner() = Text(
     modifier = Modifier.fillMaxWidth().background(Demo).padding(vertical = 4.dp).testTag("demo_banner"))
 
 @Composable
-fun FreshnessChip(f: Freshness, time: String?) {
-    val (label, color) = when (f) {
-        Freshness.LIVE -> "LIVE" to Gain; Freshness.DELAYED -> "DELAYED" to Warn; Freshness.STALE -> "STALE" to Warn
-        Freshness.CACHED -> "PREVIOUS / CACHED" to Warn; Freshness.DEMO -> "DEMO" to Demo; Freshness.NONE -> "NO DATA" to Loss
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
-        if (time != null) Text("  $time", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
 fun CenterMessage(title: String, body: String? = null, action: (() -> Unit)? = null, actionLabel: String = "Retry") =
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)

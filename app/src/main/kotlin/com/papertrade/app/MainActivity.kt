@@ -35,12 +35,14 @@ class MainActivity : ComponentActivity() {
                     Nav(index = { nav.navigate("index/${it.name}") }, stock = { nav.navigate("stock/${Uri.encode(it)}") }, chain = { nav.navigate("chain/${it.name}") },
                         futures = { nav.navigate("futures/${it.name}") }, contract = { nav.navigate("contract/${Uri.encode(it)}") }, back = { nav.popBackStack() }, fyersLogin = { nav.navigate("fyers_login") }, upstoxLogin = { nav.navigate("upstox_login") },
                         order = { s, side -> nav.navigate("order/${Uri.encode(s)}/${side.name}") }, stockChain = { nav.navigate("stockchain/${Uri.encode(it)}") },
-                        holding = { nav.navigate("holding/${Uri.encode(it)}") }, manageStocks = { nav.navigate("manage_stocks") }, manageFunds = { nav.navigate("manage_funds") })
+                        holding = { nav.navigate("holding/${Uri.encode(it)}") }, manageStocks = { nav.navigate("manage_stocks") }, manageFunds = { nav.navigate("manage_funds") },
+                        orders = { tab -> vm.jumpToOrders.value = tab; nav.popBackStack("main", false) }, indexChart = { nav.navigate("indexchart/${it.name}") })
                 }
                 val sym = navArgument("s") { type = NavType.StringType }; val und = navArgument("u") { type = NavType.StringType }
                 NavHost(nav, startDestination = "main") {
                     composable("main") { MainScreen(vm, n) }
-                    composable("index/{u}", listOf(und)) { IndexScreen(container, vm, Underlying.valueOf(it.arguments!!.getString("u")!!), n) }
+                    composable("index/{u}", listOf(und)) { MarketIndicesScreen(vm, Underlying.valueOf(it.arguments!!.getString("u")!!), n) }
+                    composable("indexchart/{u}", listOf(und)) { IndexScreen(container, vm, Underlying.valueOf(it.arguments!!.getString("u")!!), n) }
                     composable("chain/{u}", listOf(und)) { ChainScreen(container, vm, Underlying.valueOf(it.arguments!!.getString("u")!!).name, n) }
                     composable("stockchain/{s}", listOf(sym)) { ChainScreen(container, vm, it.arguments!!.getString("s")!!, n) }
                     composable("futures/{u}", listOf(und)) { FuturesScreen(container, vm, Underlying.valueOf(it.arguments!!.getString("u")!!), n) }

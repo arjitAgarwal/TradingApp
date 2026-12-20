@@ -48,6 +48,8 @@ class AppVM(private val c: AppContainer) : ViewModel() {
     fun upstoxRedirectUri() = c.upstoxAuth.redirectUri()
     fun upstoxLoginValidUntil() = c.upstoxAuth.loginValidUntil()
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** Set by a detail page (the option chain's Open Orders / Positions) to show that ORDERS tab when main comes back; 0 = Orders, 1 = Positions. */
+    val jumpToOrders = MutableStateFlow<Int?>(null)
 
     fun register(i: InstrumentInfo) { c.contracts[i.symbol] = i; viewModelScope.launch { c.trading.registerInstrument(i) } }
     /** Session cache first, then metadata persisted by the repository (survives restarts). */
@@ -196,16 +198,19 @@ class ChainVM(private val c: AppContainer, private val key: String) : ViewModel(
     private val u = Underlying.values().firstOrNull { it.name == key }
     val ui = MutableStateFlow(ChainUi())
     private var expiry: LocalDate? = null
+    /** Strikes asked for on each side of the money (the chain's settings button). */
+    val strikes = MutableStateFlow(15)
     private var job: Job? = null
     init { start() }
     fun selectExpiry(e: LocalDate) { expiry = e; ui.update { it.copy(loading = true) }; start() }
+    fun selectStrikes(n: Int) { if (n != strikes.value) { strikes.value = n; start() } }
     fun start() {
         job?.cancel()
         job = viewModelScope.launch {
             while (true) {
                 c.hub.foreground.first { it } // no refreshes while the app is in the background
                 val p = c.hub.provider.value
-                (if (u != null) p.optionChain(u, expiry) else p.stockOptionChain(key, expiry)).fold({ ch ->
+                (if (u != null) p.optionChain(u, expiry, strikes.value) else p.stockOptionChain(key, expiry, strikes.value)).fold({ ch ->
                     ch.rows.forEach { r -> listOfNotNull(r.call, r.put).forEach { s -> s.info?.let { c.contracts[s.symbol] = it }; c.hub.seed(s.quote) } }
                     expiry = ch.selectedExpiry
                     ui.value = ChainUi(ch)
