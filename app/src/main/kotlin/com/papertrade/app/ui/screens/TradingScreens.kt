@@ -1218,9 +1218,9 @@ internal fun AddHoldingDialog(vm: AppVM, kind: AddKind, onDismiss: () -> Unit) {
     LaunchedEffect(query, picked) {
         if (picked != null || query.trim().length < 2) { results = emptyList(); error = null; return@LaunchedEffect }
         kotlinx.coroutines.delay(350); searching = true
-        if (fund) vm.searchFunds(query).onSuccess { l -> results = l.take(8).map { it.code to it.name }; error = if (l.isEmpty()) "No fund found" else null }.onFailure { error = it.message }
+        if (fund) vm.searchFunds(query).onSuccess { l -> results = l.take(8).map { it.code to it.name }; error = if (l.isEmpty()) "No fund found" else null }.onFailure { error = null }
         else vm.search(query).onSuccess { l -> val eq = l.filter { it.segment == Segment.EQUITY }.take(8); stocks = eq.associateBy { it.symbol }
-            results = eq.map { it.symbol to it.name }; error = if (eq.isEmpty()) "No stock found" else null }.onFailure { error = it.message }
+            results = eq.map { it.symbol to it.name }; error = if (eq.isEmpty()) "No stock found" else null }.onFailure { error = null }
         searching = false
     }
     val p = price.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }

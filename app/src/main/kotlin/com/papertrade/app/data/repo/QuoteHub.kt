@@ -58,8 +58,11 @@ class QuoteHub(
             // stream only some symbols keeps the first ones, so held positions never lose the live feed to a long option chain.
             combine(_provider, subs, repo.activeSymbols, visible) { p, s, a, v -> Triple(p, (a + Underlying.values().map { it.indexSymbol } + s.values.flatten()).toList(), v) }
                 .distinctUntilChanged()
-                .flatMapLatest { (p, symbols, v) -> if (v) p.quoteStream(symbols.toSet()) else emptyFlow() }
-                .collect { q ->
+                .flatMapLatest { (p, symbols, v) -> if (v) p.quoteStream(symbols.toSet()).map { p to it } else emptyFlow() }
+                .collect { (p, q) ->
+                    // A quote still in flight from the provider just switched away from (the demo one at start-up, before the
+                    // settings load) is dropped; otherwise a demo price could sit among live ones until the next live tick.
+                    if (p !== _provider.value) return@collect
                     _latest.update { it + (q.symbol to q) }
                     if (q.source != QuoteSource.DEMO) saver.offer(q)
                     runCatching { repo.onQuote(q) }
