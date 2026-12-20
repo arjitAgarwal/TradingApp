@@ -101,9 +101,6 @@ private fun ChainBody(vm: AppVM, key: String, cv: ChainVM, nav: Nav, onIndex: (S
         CardStrip(vm, key, chain, nav.back, onIndex)
         Spacer(Modifier.height(18.dp))
         Toolbar(mode, { mode = it }, chain, { searching = true }) { cv.selectExpiry(it) }
-        // Only a failed refresh is told here; old prices carry no tag.
-        if (chain != null && ui.error != null) Text("Update failed: ${ui.error}", fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.error, maxLines = 2,
-            modifier = Modifier.padding(start = 19.dp, end = 16.dp, top = 6.dp).testTag("chain_error"))
         Spacer(Modifier.height(13.dp))
         HorizontalDivider(color = Outline)
         Row(Modifier.fillMaxWidth().height(30.dp)) {
@@ -114,7 +111,8 @@ private fun ChainBody(vm: AppVM, key: String, cv: ChainVM, nav: Nav, onIndex: (S
         HorizontalDivider(color = Outline)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                chain == null && ui.error != null -> com.papertrade.app.ui.components.CenterMessage(if (ui.offline) "You're offline" else "Option chain unavailable", ui.error, cv::start)
+                // A failed read shows the last saved chain (the provider keeps one); with none saved yet, an empty list.
+                chain == null && ui.error != null -> {}
                 chain == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> {
                     // Live ticks for the price; volume, OI and IV from the chain read when a tick lacks them.

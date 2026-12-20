@@ -233,7 +233,6 @@ private fun IndexChart(provider: MarketDataProvider, symbol: String, onCharts: (
                 drawPath(path, if (closes.last() < closes.first()) AssetLoss else AssetGain, style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
             closes != null -> Text("No prices for this range", fontSize = 12.sp, color = MiRange)
-            failed -> Text("Chart unavailable", fontSize = 12.sp, color = MiRange)
         }
     }
     Box(Modifier.fillMaxWidth().padding(top = 26.dp).height(26.dp)) {

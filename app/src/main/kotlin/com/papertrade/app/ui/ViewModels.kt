@@ -120,7 +120,7 @@ class AppVM(private val c: AppContainer) : ViewModel() {
     fun editFund(code: String, units: BigDecimal, nav: BigDecimal, onDone: () -> Unit = {}) = viewModelScope.launch {
         runCatching { c.mutualFunds.update(code, units, nav) }.onSuccess { messages.tryEmit("Mutual fund updated"); onDone() }.onFailure { messages.tryEmit("Could not save: ${it.message}") }
     }
-    fun refreshFunds(force: Boolean = false) = viewModelScope.launch { c.mutualFunds.refreshNavs(force).onFailure { if (force) messages.tryEmit("NAV update failed: ${it.message}") } }
+    fun refreshFunds(force: Boolean = false) = viewModelScope.launch { c.mutualFunds.refreshNavs(force) } // a failed refresh keeps the last saved NAVs, quietly
     init { refreshFunds() }
 
     fun addToWatchlist(listId: Long, symbol: String, name: String) = viewModelScope.launch { c.watchlists.add(listId, symbol, name) }

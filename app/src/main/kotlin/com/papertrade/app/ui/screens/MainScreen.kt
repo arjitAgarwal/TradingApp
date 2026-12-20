@@ -133,7 +133,6 @@ fun MainScreen(vm: AppVM, nav: Nav) {
             else if (section != Section.ACCOUNT) SearchBar(searching, query, { query = it }, onOpen = { searching = true }, onClose = { searching = false; query = "" })
             // Portfolio opens straight on its own header and Account on its heading, as in the references.
             if (!searching && section != Section.PORTFOLIO && section != Section.ACCOUNT) { IndexCards(vm, nav.index); HorizontalDivider() }
-            if (feed.state != FeedState.CONNECTED && feed.state != FeedState.NOT_CONFIGURED && !loginFailed) Text(feedMessage(feed.state, feed.message), color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
         }
     }, bottomBar = { BottomBar(section) { section = it; searching = false; query = "" } }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
@@ -216,7 +215,7 @@ private fun SearchResults(vm: AppVM, nav: Nav, query: String) {
             when (val r = shownStocks) {
                 null -> {}
                 UiState.Loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                is UiState.Error -> item { Text(r.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
+                is UiState.Error -> {} // a failed search shows nothing, never the provider's error
                 is UiState.Success -> if (r.data.isEmpty() && kind == SearchKind.STOCK) item { Text("No matching stocks", modifier = Modifier.padding(4.dp)) } else items(r.data, key = { it.symbol }) { i ->
                     StockRow(i.symbol, i.name, quotes[i.symbol], freshnessOf(quotes[i.symbol], now, vm.maxAgeSec()), starred(i.symbol),
                         onClick = { vm.info(i.symbol) ?: vm.register(i); nav.stock(i.symbol) },
@@ -226,8 +225,7 @@ private fun SearchResults(vm: AppVM, nav: Nav, query: String) {
             when (val r = shownFutures) {
                 null -> {}
                 UiState.Loading -> if (shownStocks !is UiState.Loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                // In All a provider without futures search just shows its stocks; in F&O it says why the list is empty.
-                is UiState.Error -> if (kind == SearchKind.FNO) item { Text(r.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
+                is UiState.Error -> {}
                 is UiState.Success -> if (r.data.isEmpty() && kind == SearchKind.FNO) item { Text("No matching futures", modifier = Modifier.padding(4.dp)) } else items(r.data, key = { it.symbol }) { i ->
                     // A tap adds the contract straight to the first watchlist (or takes it out again); no picker.
                     val first = lists.firstOrNull(); val inFirst = first?.items?.any { it.symbol == i.symbol } == true
@@ -622,7 +620,7 @@ internal fun DepthCard(d: com.papertrade.app.data.market.MarketDepth?, q: Market
         }
         HorizontalDivider(color = line)
         if (d == null || (d.bids.isEmpty() && d.asks.isEmpty())) {
-            Text(if (error != null) "Market depth unavailable: $error" else "Loading market depth…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (error == null) Text("Loading market depth…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp))
         } else {
             Column(Modifier.padding(vertical = 6.dp)) {
@@ -683,13 +681,6 @@ private fun RowScope.BottomItem(label: String, icon: androidx.compose.ui.graphic
     }
 }
 
-/** The line under the header while live data has trouble. Login trouble (NOT_CONFIGURED) is told on ACCOUNT instead. */
-private fun feedMessage(s: FeedState, m: String?) = when (s) {
-    FeedState.NOT_CONFIGURED, FeedState.CONNECTED -> ""
-    FeedState.OFFLINE -> "Offline — showing saved prices with their original timestamps. ${m ?: ""}"
-    FeedState.RECONNECTING -> "Reconnecting… ${m ?: ""}"
-    FeedState.ERROR -> "Data error: ${m ?: ""}"
-}
 
 class Nav(val index: (Underlying) -> Unit, val stock: (String) -> Unit, val chain: (Underlying) -> Unit, val futures: (Underlying) -> Unit,
           val contract: (String) -> Unit, val back: () -> Unit, val fyersLogin: () -> Unit = {}, val upstoxLogin: () -> Unit = {},
@@ -770,7 +761,8 @@ internal fun OptionsTab(vm: AppVM, nav: Nav) {
                 }
             }
             when {
-                ch == null && error != null -> Text("Option chain unavailable: $error", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                // No chain read yet and none saved: an empty list, never the provider's error.
+                ch == null && error != null -> {}
                 ch == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else -> LazyColumn(Modifier.testTag("options_list"), state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
                     items(sides, key = { it.second.symbol }) { (strike, s) ->
