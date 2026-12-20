@@ -112,6 +112,8 @@ fun MainScreen(vm: AppVM, nav: Nav) {
     var searching by rememberSaveable { mutableStateOf(false) }; var query by rememberSaveable { mutableStateOf("") }
     androidx.activity.compose.BackHandler(searching) { searching = false; query = "" }
     val openAccount = { section = Section.ACCOUNT; searching = false; query = "" }
+    val jump by vm.jumpToOrders.collectAsState()
+    LaunchedEffect(jump) { jump?.let { section = Section.ORDERS; ordersTab = it; searching = false; query = ""; vm.jumpToOrders.value = null } }
     val settings by vm.settings.collectAsState(); val feed by vm.feed.collectAsState()
     val fyersAuth by vm.fyersAuth.collectAsState(); val upstoxAuth by vm.upstoxAuth.collectAsState()
     val auth = if (settings.liveSource == LiveSource.UPSTOX) upstoxAuth else fyersAuth
@@ -327,7 +329,7 @@ internal fun nextIndexExpiry(expiries: List<java.time.LocalDate>, now: java.time
     return expiries.filter { !it.isBefore(from) }.minOrNull()
 }
 
-private fun expiryChip(e: java.time.LocalDate, today: java.time.LocalDate) = "Expiry " + when (val d = java.time.temporal.ChronoUnit.DAYS.between(today, e)) {
+internal fun expiryChip(e: java.time.LocalDate, today: java.time.LocalDate) = "Expiry " + when (val d = java.time.temporal.ChronoUnit.DAYS.between(today, e)) {
     0L -> "Today"; 1L -> "Tomorrow"
     else -> if (d in 2..6) e.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
         else e.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM", java.util.Locale.ENGLISH))
@@ -692,7 +694,7 @@ private fun feedMessage(s: FeedState, m: String?) = when (s) {
 class Nav(val index: (Underlying) -> Unit, val stock: (String) -> Unit, val chain: (Underlying) -> Unit, val futures: (Underlying) -> Unit,
           val contract: (String) -> Unit, val back: () -> Unit, val fyersLogin: () -> Unit = {}, val upstoxLogin: () -> Unit = {},
           val order: (String, Side) -> Unit = { _, _ -> }, val stockChain: (String) -> Unit = {}, val holding: (String) -> Unit = stock,
-          val manageStocks: () -> Unit = {}, val manageFunds: () -> Unit = {})
+          val manageStocks: () -> Unit = {}, val manageFunds: () -> Unit = {}, val orders: (Int) -> Unit = {}, val indexChart: (Underlying) -> Unit = index)
 
 /** "Add to watchlist" sheet: one checkbox per watchlist; ticking adds, unticking removes. */
 @Composable

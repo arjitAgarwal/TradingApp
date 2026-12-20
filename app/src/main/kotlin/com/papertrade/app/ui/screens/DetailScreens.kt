@@ -23,18 +23,14 @@ import com.papertrade.app.ui.components.*
 import com.papertrade.core.Side
 import java.math.BigDecimal
 
-@Composable private fun <T : androidx.lifecycle.ViewModel> scoped(c: AppContainer, key: String, arg: String, cls: Class<T>): T =
+@Composable internal fun <T : androidx.lifecycle.ViewModel> scoped(c: AppContainer, key: String, arg: String, cls: Class<T>): T =
     viewModel(cls, key = "$key:$arg", factory = Factory(c).also { it.arg = arg })
 
 @Composable
 fun QuoteHeader(q: MarketQuote?, vm: AppVM) {
-    val now by vm.now.collectAsState()
     Column {
         Text(Fmt.inr(q?.ltp), fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text("${Fmt.signed(q?.change)}  (${Fmt.pct(q?.changePct)})", color = Fmt.color(q?.change, MaterialTheme.colorScheme.onSurface))
-        FreshnessChip(freshnessOf(q, now, vm.maxAgeSec()), q?.let { Fmt.time(it.timestamp) })
-        if (q?.source == com.papertrade.core.QuoteSource.CACHED) Text(if (vm.settings.collectAsState().value.testClosedMarket) "Previous / cached quote — not a live price. Test mode is on: orders fill at this price."
-            else "Previous / cached quote — not a live price. Market orders are disabled.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
     }
 }
 
@@ -88,71 +84,6 @@ fun StockScreen(c: AppContainer, vm: AppVM, symbol: String, nav: Nav) {
             Button({ nav.order(symbol, Side.BUY) }, Modifier.weight(1f).testTag("btn_buy"), enabled = info != null) { Text("Buy") }
             OutlinedButton({ nav.order(symbol, Side.SELL) }, Modifier.weight(1f).testTag("btn_sell"), enabled = info != null) { Text("Sell") }
         }
-    }
-}
-
-/** Option chain of [key]: an index name ("NIFTY") or a stock symbol ("NSE:RELIANCE-EQ"). */
-@Composable
-fun ChainScreen(c: AppContainer, vm: AppVM, key: String, nav: Nav) {
-    val cv = scoped(c, "chain", key, ChainVM::class.java); val ui by cv.ui.collectAsState(); val now by vm.now.collectAsState()
-    val name = Underlying.values().firstOrNull { it.name == key }?.displayName ?: key.substringAfter(':').removeSuffix("-EQ")
-    ChainBody(vm, name, cv, ui, nav, now)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ChainBody(vm: AppVM, name: String, cv: ChainVM, ui: ChainUi, nav: Nav, now: java.time.Instant) {
-    val chain = ui.chain
-    val lists by vm.watchlists.collectAsState(); val first = lists.firstOrNull()
-    val snack = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
-    // Tapping a strike only adds it to the first watchlist; buying/selling happens from there.
-    val add: (OptionSide) -> Unit = { s ->
-        when {
-            first == null -> vm.messages.tryEmit("Create a watchlist first")
-            first.items.any { it.symbol == s.symbol } -> vm.messages.tryEmit("Already in ${first.name}")
-            else -> { s.info?.let(vm::register); vm.addToWatchlist(first.id, s.symbol, s.info?.name ?: s.symbol); vm.messages.tryEmit("Added to ${first.name}") }
-        }
-    }
-    val inList = first?.items?.map { it.symbol }?.toSet().orEmpty()
-    Scaffold(snackbarHost = { SnackbarHost(snack) }, topBar = { TopAppBar(title = { Text("$name option chain") }, navigationIcon = { TextButton(nav.back) { Text("←") } }) }) { pad ->
-        Column(Modifier.padding(pad)) {
-            if (chain == null) { if (ui.error != null) CenterMessage(if (ui.offline) "You're offline" else "Option chain unavailable", ui.error, cv::start) else Loading(); return@Column }
-            Column(Modifier.padding(horizontal = 12.dp)) {
-                Text("$name  ${Fmt.inr(chain.underlyingLtp)}", fontWeight = FontWeight.Bold)
-                val f = if (chain.source == com.papertrade.core.QuoteSource.LIVE) freshnessOf(chain.rows.firstNotNullOfOrNull { it.call?.quote ?: it.put?.quote }, now, vm.maxAgeSec()) else when (chain.source) {
-                    com.papertrade.core.QuoteSource.DEMO -> Freshness.DEMO; else -> Freshness.CACHED }
-                FreshnessChip(f, Fmt.time(chain.asOf))
-                ui.error?.let { Text("Update failed: $it (showing last data)", color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    chain.expiries.forEach { e -> FilterChip(e == chain.selectedExpiry, { cv.selectExpiry(e) }, { Text(e.toString()) }) } }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text("Call LTP (%)", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                Text("Strike", Modifier.width(80.dp), fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Text("Put LTP (%)", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-            }
-            val atm = chain.underlyingLtp?.let { ltp -> chain.rows.minByOrNull { (it.strike - ltp).abs() }?.strike }
-            LazyColumn(Modifier.testTag("chain_table")) {
-                items(chain.rows, key = { it.strike.toPlainString() }) { r ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cell(r.call, Modifier.weight(1f), r.call?.symbol in inList, Alignment.Start, add)
-                        Text(Fmt.inr(r.strike, 0), Modifier.width(80.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = if (r.strike == atm) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (r.strike == atm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        Cell(r.put, Modifier.weight(1f), r.put?.symbol in inList, Alignment.End, add)
-                    }
-                    HorizontalDivider()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Cell(s: OptionSide?, m: Modifier, added: Boolean, align: Alignment.Horizontal, onAdd: (OptionSide) -> Unit) {
-    Column(m.clickable(enabled = s != null) { s?.let(onAdd) }.then(s?.let { Modifier.testTag("chain_cell_${it.symbol}") } ?: Modifier).padding(vertical = 6.dp), horizontalAlignment = align) {
-        Text((if (added) "★ " else "") + Fmt.inr(s?.quote?.ltp), fontWeight = FontWeight.SemiBold)
-        Text(Fmt.pct(s?.quote?.changePct), fontSize = 11.sp, color = Fmt.color(s?.quote?.changePct, MaterialTheme.colorScheme.onSurface))
     }
 }
 
