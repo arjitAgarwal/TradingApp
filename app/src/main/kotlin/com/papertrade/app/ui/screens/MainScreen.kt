@@ -575,7 +575,7 @@ internal fun QuickActionSheet(vm: AppVM, nav: Nav, symbol: String, q: MarketQuot
                         Icon(if (inList) NavIcons.watchStarOn else NavIcons.watchStar, if (inList) "Remove from watchlist" else "Add to watchlist", Modifier.size(22.dp), tint = Color.Unspecified)
                     }
                     SheetPillButton(NavIcons.chainLink, "Option Chain", "quick_chain", enabled = idx != null || stock != null) { onClose(); if (idx != null) nav.chain(idx) else stock?.let(nav.stockChain) }
-                    SheetPillButton(NavIcons.candles, "Charts", "quick_charts", enabled = idx != null || stock != null, ownColors = true) { onClose(); if (idx != null) nav.index(idx) else stock?.let(nav.stock) }
+                    SheetPillButton(NavIcons.candles, "Charts", "quick_charts", enabled = idx != null || stock != null, ownColors = true) { onClose(); if (idx != null) nav.chart(idx.name, symbol.takeIf { it != idx.indexSymbol }) else stock?.let { nav.chart(it, symbol.takeIf { s -> s != it }) } }
                 }
                 if (info == null) Text("Contract details unavailable, so this can't be traded right now.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp))
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -685,7 +685,7 @@ private fun RowScope.BottomItem(label: String, icon: androidx.compose.ui.graphic
 class Nav(val index: (Underlying) -> Unit, val stock: (String) -> Unit, val chain: (Underlying) -> Unit, val futures: (Underlying) -> Unit,
           val contract: (String) -> Unit, val back: () -> Unit, val fyersLogin: () -> Unit = {}, val upstoxLogin: () -> Unit = {},
           val order: (String, Side) -> Unit = { _, _ -> }, val stockChain: (String) -> Unit = {}, val holding: (String) -> Unit = stock,
-          val manageStocks: () -> Unit = {}, val manageFunds: () -> Unit = {}, val orders: (Int) -> Unit = {}, val indexChart: (Underlying) -> Unit = index)
+          val manageStocks: () -> Unit = {}, val manageFunds: () -> Unit = {}, val orders: (Int) -> Unit = {}, val chart: (String, String?) -> Unit = { _, _ -> }, val indexChart: (Underlying) -> Unit = { chart(it.name, null) })
 
 /** "Add to watchlist" sheet: one checkbox per watchlist; ticking adds, unticking removes. */
 @Composable
