@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.FilterList
@@ -77,27 +78,56 @@ import java.math.BigDecimal
 
 private fun name(vm: AppVM, id: String) = vm.info(id)?.let { it.name.takeIf { n -> it.segment != Segment.EQUITY } ?: id.substringAfter(':').removeSuffix("-EQ") } ?: id
 
+/** The Orders page's chips. Every order sits under exactly one: a cancelled order that got some fills counts as executed. */
+private enum class OrderTab(val label: String, val hint: String) {
+    PENDING("Pending", "Please place a new order"), EXECUTED("Executed", "Please place a new order"),
+    REJECTED("Rejected", "Rejected orders show up here"), CANCELLED("Cancelled", "Cancelled orders show up here");
+    companion object {
+        fun of(o: Order) = when {
+            o.status.isActive || o.status == OrderStatus.CREATED -> PENDING
+            o.filledQuantity > 0 -> EXECUTED
+            o.status == OrderStatus.REJECTED -> REJECTED
+            else -> CANCELLED
+        }
+    }
+}
+
+/**
+ * Orders by status (every day's): a row of chips (Pending first), then a filter (buy / sell) and a search over that chip's orders. A chip with no
+ * orders shows a drawing, "View order history" (every order, newest first) and "View trading ideas".
+ */
 @Composable
 fun OrdersScreen(vm: AppVM) {
-    val acc by vm.account.collectAsState(); var showAll by rememberSaveable { mutableStateOf(false) }; var sel by remember { mutableStateOf<Order?>(null) }
+    val acc by vm.account.collectAsState(); val quotes by vm.quotes.collectAsState(); var sel by remember { mutableStateOf<Order?>(null) }
+    var tab by rememberSaveable { mutableStateOf(OrderTab.PENDING) }; var history by rememberSaveable { mutableStateOf(false) }
+    var side by rememberSaveable { mutableStateOf<Side?>(null) }; var searching by rememberSaveable { mutableStateOf(false) }; var query by rememberSaveable { mutableStateOf("") }
     val all = (acc?.orders?.values ?: emptyList()).sortedByDescending { it.createdAt }
-    val open = all.filter { it.status.isActive || it.status == OrderStatus.CREATED }
-    // "Every trade made": anything that got at least one fill. Cancelled/rejected orders only appear under "All orders".
-    val traded = all.filter { it !in open && it.filledQuantity > 0 }
-    val shown = if (showAll) all else open + traded
-    if (shown.isEmpty()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { EmptyState(Icons.Outlined.Inventory2, "You have no orders", "Trades you make show up here.") }
-            if (all.isNotEmpty()) TextButton({ showAll = true }, Modifier.align(Alignment.CenterHorizontally).padding(bottom = 24.dp).testTag("all_orders")) { Text("All orders") }
+    androidx.activity.compose.BackHandler(history) { history = false }
+    if (history) Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ history = false }, Modifier.testTag("history_back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to orders", tint = titleInk()) }
+            Text("Order History", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = titleInk())
         }
-    } else LazyColumn(Modifier.fillMaxSize()) {
-        if (showAll) {
-            item { SectionHeader("All orders") { TextButton({ showAll = false }) { Text("Back to trades") } } }
-            items(all, key = { it.id }) { o -> OrderRow(vm, o) { sel = o } }
+        if (all.isEmpty()) Box(Modifier.weight(1f)) { EmptyState(Icons.Outlined.Inventory2, "You have no orders", "Orders you place show up here.") }
+        else LazyColumn(Modifier.weight(1f)) { items(all, key = { it.id }) { o -> OrderRow(vm, o, quotes[o.instrumentId]) { sel = o } } }
+    } else Column(Modifier.fillMaxSize()) {
+        // The chips scroll sideways and are cut off 12 dp from the right edge.
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp, top = 15.dp).horizontalScroll(rememberScrollState()).padding(start = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrderTab.values().forEach { t -> OrderChip(t.label, t == tab) { tab = t } }
+        }
+        val mine = all.filter { OrderTab.of(it) == tab }
+        // Nothing here: the drawing starts level with the two icons, which scroll along with it.
+        if (mine.isEmpty() && !searching) Box(Modifier.weight(1f).fillMaxWidth()) {
+            NoOrders(tab, onHistory = { history = true }, onIdeas = { vm.messages.tryEmit("Trading ideas are coming soon") }) { OrdersToolbar(side, { side = it }) { searching = true } }
         } else {
-            if (open.isNotEmpty()) { item { SectionHeader("Open (${open.size})") }; items(open, key = { it.id }) { o -> OrderRow(vm, o) { sel = o } } }
-            if (traded.isNotEmpty()) { item { SectionHeader("Executed (${traded.size})") }; items(traded, key = { it.id }) { o -> OrderRow(vm, o) { sel = o } } }
-            if (all.size > shown.size) item { TextButton({ showAll = true }, Modifier.padding(horizontal = 8.dp).testTag("all_orders")) { Text("All orders") } }
+            OrdersToolbar(side, { side = it }) { searching = !searching; if (!searching) query = "" }
+            if (searching) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search orders") },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("orders_query"))
+            val shown = mine.filter { (side == null || it.side == side) && (query.isBlank() || name(vm, it.instrumentId).contains(query.trim(), ignoreCase = true)) }
+            LazyColumn(Modifier.weight(1f)) {
+                items(shown, key = { it.id }) { o -> OrderRow(vm, o, quotes[o.instrumentId]) { sel = o } }
+                if (shown.isEmpty()) item { Text("No orders match", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+            }
         }
     }
     sel?.let { o0 -> val o = acc?.orders?.get(o0.id) ?: o0; val fills = acc?.fills?.filter { it.orderId == o.id } ?: emptyList()
@@ -111,37 +141,132 @@ fun OrdersScreen(vm: AppVM) {
     }
 }
 
+/** A status chip, 32.5 dp tall: blue outline and label when selected, else a pale outline and dark label. */
 @Composable
-private fun SectionHeader(title: String, trailing: @Composable () -> Unit = {}) =
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)); trailing()
+private fun OrderChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme(); val shape = RoundedCornerShape(4.dp)
+    Box(Modifier.height(32.5.dp).clip(shape).border(1.dp, if (selected) Accent else if (dark) MaterialTheme.colorScheme.outlineVariant else Color(0xFFE9EBF0), shape)
+        .clickable(onClick = onClick).padding(horizontal = 16.dp).testTag("orders_$text"), contentAlignment = Alignment.Center) {
+        Text(text, fontSize = 14.sp, lineHeight = 20.sp, color = if (selected) Accent else titleInk(), maxLines = 1, softWrap = false)
     }
+}
 
-/** Flat row: name and "BUY · 65 qty · 18 Oct, 10:42" on the left; price and status on the right. */
+/** The filter (all / buy / sell) and search icons, 40 dp apart, over a 52 dp row. */
 @Composable
-private fun OrderRow(vm: AppVM, o: Order, onClick: () -> Unit) {
-    val (status, statusColor) = when (o.status) {
-        OrderStatus.FILLED -> "Executed" to Gain; OrderStatus.PARTIALLY_FILLED -> "Partly executed" to Warn
-        OrderStatus.OPEN, OrderStatus.CREATED -> "Open" to Warn; OrderStatus.CANCELLED -> "Cancelled" to MaterialTheme.colorScheme.onSurfaceVariant
-        OrderStatus.REJECTED -> "Rejected" to Loss
-    }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("order_${o.id}")) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(name(vm, o.instrumentId), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(o.side.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (o.side == Side.BUY) Gain else Loss)
-                    Text(" · ${if (o.filledQuantity > 0) o.filledQuantity else o.quantity} qty · ${Fmt.time(o.executedAt ?: o.createdAt).removeSuffix(" IST")}",
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(Fmt.rupee(o.avgFillPrice ?: o.limitPrice), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(status, fontSize = 12.sp, color = statusColor)
+private fun OrdersToolbar(side: Side?, onSide: (Side?) -> Unit, onSearch: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }; fun label(s: Side?) = when (s) { null -> "All orders"; Side.BUY -> "Buy"; Side.SELL -> "Sell" }
+    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 8.25.dp, top = 11.8.dp), verticalAlignment = Alignment.Top) {
+        Box {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(50)).clickable { menu = true }.testTag("orders_filter"), contentAlignment = Alignment.Center) { Icon(NavIcons.sliders, "Filter orders", tint = Accent) }
+            DropdownMenu(menu, { menu = false }) {
+                listOf(null, Side.BUY, Side.SELL).forEach { s -> DropdownMenuItem({ Text(label(s), fontWeight = if (s == side) FontWeight.SemiBold else FontWeight.Normal) }, { onSide(s); menu = false }) }
             }
         }
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(50)).clickable(onClick = onSearch).testTag("orders_find"), contentAlignment = Alignment.Center) { Icon(NavIcons.search, "Search orders", tint = Accent) }
+        if (side != null) Text(label(side), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp).align(Alignment.CenterVertically))
     }
+}
+
+/** A chip with no orders: the parcel drawing, "No Pending Orders", a hint and two links. */
+@Composable
+private fun NoOrders(tab: OrderTab, onHistory: () -> Unit, onIdeas: () -> Unit, toolbar: @Composable () -> Unit) =
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("empty_state"), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth()) { Box(Modifier.align(Alignment.TopCenter).padding(top = 17.dp)) { NoOrdersArt() }; toolbar() }
+        Text("No ${tab.label} Orders", fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, color = titleInk(), modifier = Modifier.paddingFromBaseline(top = 56.5.dp, bottom = 10.dp))
+        Text(tab.hint, fontSize = 14.sp, lineHeight = 20.sp, color = subInk(), modifier = Modifier.paddingFromBaseline(top = 26.4.dp, bottom = 8.dp))
+        Spacer(Modifier.height(20.dp)); val shape = RoundedCornerShape(4.dp)
+        Box(Modifier.size(219.dp, 51.dp).clip(shape).border(1.dp, Accent, shape).clickable(onClick = onHistory).testTag("order_history"), contentAlignment = Alignment.Center) {
+            Text("VIEW ORDER HISTORY", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = Accent)
+        }
+        Spacer(Modifier.height(18.dp))
+        // Trading ideas aren't built yet.
+        Box(Modifier.height(40.dp).clip(shape).clickable(onClick = onIdeas).padding(horizontal = 12.dp).testTag("trading_ideas"), contentAlignment = Alignment.Center) {
+            Text("VIEW TRADING IDEAS", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, color = Accent)
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+
+/** Inks of the empty-orders drawing: the parcel's outline (and the paper plane), its lid, the pale parts and the dashed trail. */
+private val ParcelLine = Color(0xFF97A9FD); private val ParcelLid = Color(0xFFE0E6FE); private val ParcelPale = Color(0xFFE3E7FF); private val ParcelTrail = Color(0xFFD5DAF5)
+
+/**
+ * The empty Orders drawing, 160 x 134 dp: a parcel with a tape strip, a green tick and a label, and a paper plane that left it along a
+ * dashed, looping trail; two rings and two dots around. Drawn on a 320 x 268 grid, one unit per screen pixel at 2 px/dp.
+ */
+@Composable
+private fun NoOrdersArt() = androidx.compose.foundation.Canvas(Modifier.size(160.dp, 134.dp)) {
+    val k = size.width / 320f; val round = androidx.compose.ui.graphics.StrokeCap.Round
+    fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * k, y * k)
+    fun stroke(w: Float) = androidx.compose.ui.graphics.drawscope.Stroke(w * k, cap = round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+    fun poly(vararg p: Float, close: Boolean = true) = androidx.compose.ui.graphics.Path().apply { moveTo(p[0] * k, p[1] * k); for (i in 2 until p.size step 2) lineTo(p[i] * k, p[i + 1] * k); if (close) close() }
+    fun box(c: Color, x0: Float, y0: Float, x1: Float, y1: Float, r: Float, w: Float? = null) = drawRoundRect(c, o(x0, y0), androidx.compose.ui.geometry.Size((x1 - x0) * k, (y1 - y0) * k),
+        androidx.compose.ui.geometry.CornerRadius(r * k), style = w?.let(::stroke) ?: androidx.compose.ui.graphics.drawscope.Fill)
+    // The lid, then the front: square at the top, rounded at the bottom.
+    val lid = poly(36f, 130.5f, 70.5f, 121f, 258.5f, 121f, 292.6f, 130.5f); drawPath(lid, ParcelLid); drawPath(lid, ParcelLine, style = stroke(1.75f))
+    drawPath(androidx.compose.ui.graphics.Path().apply {
+        moveTo(36f * k, 130.5f * k); lineTo(36f * k, 254.2f * k); quadraticTo(36f * k, 264.2f * k, 46f * k, 264.2f * k)
+        lineTo(282.6f * k, 264.2f * k); quadraticTo(292.6f * k, 264.2f * k, 292.6f * k, 254.2f * k); lineTo(292.6f * k, 130.5f * k)
+    }, ParcelLine, style = stroke(1.75f))
+    // The tape hanging down the front, its end cut at a slant.
+    drawPath(poly(146f, 131.8f, 160f, 131.8f, 160f, 211f, 147f, 245f), ParcelPale.copy(alpha = 0.3f))
+    box(ParcelPale, 144.6f, 131.8f, 146.8f, 251f, 0f); box(ParcelPale, 159f, 131.8f, 160.9f, 208f, 0f)
+    // Tick, three text lines, the small frame and the label.
+    drawCircle(Color(0xFF68E09B), 8.5f * k, o(60.2f, 160.2f)); drawPath(poly(55.5f, 160.4f, 59.2f, 163.4f, 64.6f, 158.1f, close = false), Color.White, style = stroke(1.9f))
+    box(ParcelPale, 49.8f, 181.2f, 73.2f, 184f, 1.4f); box(ParcelPale, 49.2f, 192.1f, 112.8f, 194.9f, 1.4f); box(ParcelPale, 49.2f, 203f, 102.4f, 205.8f, 1.4f)
+    box(Color(0xFFEBEDF7), 228.5f, 151.5f, 260f, 167.7f, 2f, 1f); box(ParcelPale, 193.7f, 224f, 259.3f, 250.7f, 2f)
+    // The trail: a smooth curve through points read off the reference, from the lid round the loop to the plane.
+    val t = floatArrayOf(95f, 130f, 103f, 116.5f, 106.9f, 94.5f, 105.4f, 79.7f, 99.4f, 66.1f, 87.5f, 57.3f, 73.4f, 58.9f, 66.1f, 71.5f, 71f, 84.7f, 83.9f, 91.5f, 98.8f, 92.5f, 113.3f, 88.7f, 124.3f, 79.3f, 134.5f, 59.5f,
+        143.9f, 38.6f, 157.4f, 21f, 177.6f, 13.2f, 199.6f, 16.1f, 213f, 24f)
+    val n = t.size / 2
+    fun x(i: Int) = t[2 * i.coerceIn(0, n - 1)] * k
+    fun y(i: Int) = t[2 * i.coerceIn(0, n - 1) + 1] * k
+    drawPath(androidx.compose.ui.graphics.Path().apply {
+        moveTo(x(0), y(0)); for (i in 0 until n - 1) cubicTo(x(i) + (x(i + 1) - x(i - 1)) / 6, y(i) + (y(i + 1) - y(i - 1)) / 6, x(i + 1) - (x(i + 2) - x(i)) / 6, y(i + 1) - (y(i + 2) - y(i)) / 6, x(i + 1), y(i + 1))
+    }, ParcelTrail, style = androidx.compose.ui.graphics.drawscope.Stroke(1.1f * k, pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3.8f * k, 3.7f * k))))
+    // The plane: a solid wing and an open one.
+    drawPath(poly(213.7f, 25f, 202.8f, 32.8f, 234.6f, 40.6f), ParcelLine, style = stroke(1.5f)); drawPath(poly(218.3f, 12.2f, 234.8f, 40.8f, 213.7f, 25f), ParcelLine); drawPath(poly(218.3f, 12.2f, 234.8f, 40.8f, 213.7f, 25f), ParcelLine, style = stroke(0.8f))
+    drawCircle(Color(0xFF6A83E6), 3.9f * k, o(4.9f, 34.2f), style = stroke(1.4f)); drawCircle(Color(0xFFE59468), 3.9f * k, o(316.4f, 6.8f), style = stroke(1.4f))
+    drawCircle(Color(0xFF5B7AF7), 3.1f * k, o(310.5f, 164f)); drawCircle(Color(0xFF5B7AF7), 3.1f * k, o(5.4f, 250.9f))
+}
+
+/** Flat row: name and "BUY · 65 qty · 18 Oct, 10:42" on the left; price and status on the right. */
+/**
+ * NIFTY 22-Dec-26 25300 PE ................... ₹0.55     The contract (as on a position card) and the average fill price (the limit
+ * 1 /1 Lot (1 Lot = 65) ...... LTP ₹0.65 (-92.07%)     price while nothing has filled); filled / ordered lots (shares for a stock)
+ * [SELL] [CF] [NSE FO]                                  and the day's move; side, product and exchange chips.
+ * 110.5 dp a row: baselines 33 and 28.5 dp down (the right side's second line 3 dp higher), chips 11 dp under, 19 dp below them.
+ * (Each line's padding below counts from the bottom of the line above, which ends 6.5 dp under its baseline.)
+ */
+@Composable
+private fun OrderRow(vm: AppVM, o: Order, q: com.papertrade.app.data.market.MarketQuote?, onClick: () -> Unit) {
+    val info = vm.info(o.instrumentId); val ink = titleInk(); val sub = subInk(); val label = SpanStyle(fontSize = 12.sp); val fo = info?.expiry != null
+    // Demo symbols are "DEMO:…": tag the exchange the real contract trades on.
+    val exchange = o.instrumentId.substringBefore(':').takeIf { it != "DEMO" } ?: if (info?.underlying == "SENSEX") "BSE" else "NSE"
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).testTag("order_${o.id}")) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(posTitle(o.instrumentId, info), fontSize = 16.sp, lineHeight = 22.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).paddingFromBaseline(top = 33.dp))
+            Spacer(Modifier.width(8.dp))
+            Text((o.avgFillPrice ?: o.limitPrice)?.let { Fmt.rupee(it) } ?: "Market", fontSize = 16.sp, lineHeight = 22.sp, color = ink, maxLines = 1, softWrap = false,
+                modifier = Modifier.paddingFromBaseline(top = 33.dp))
+        }
+        Row {
+            val unit = if (fo) (if (o.quantity == 1) "Lot" else "Lots") else "Qty"
+            Text(buildAnnotatedString {
+                append("${o.filledQuantity} /${o.quantity}"); withStyle(label) { append(" $unit"); if (fo) append(" (1 Lot = ${info?.lotSize ?: "—"})") }
+            }, fontSize = 14.sp, lineHeight = 20.sp, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp).paddingFromBaseline(top = 22.dp))
+            Text(buildAnnotatedString {
+                withStyle(label) { append("LTP") }; append(" ${Fmt.rupee(q?.ltp)} ")
+                withStyle(SpanStyle(color = pnlInk(q?.changePct, sub))) { append("(${Fmt.pct(q?.changePct)})") }
+            }, fontSize = 14.sp, lineHeight = 20.sp, color = sub, maxLines = 1, softWrap = false, modifier = Modifier.paddingFromBaseline(top = 19.5.dp))
+        }
+        Row(Modifier.padding(top = 6.5.dp, bottom = 19.dp), horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
+            if (o.side == Side.BUY) Chip("BUY", AssetGain, gainTint()) else Chip("SELL", AssetLoss, lossTint())
+            Chip(if (fo) "CF" else "Delivery", ChipInk, cfTint()); Chip(if (fo) "$exchange FO" else exchange, ChipInk, cfTint())
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 private enum class PosFilter(val label: String) { ALL("All positions"), OPEN("Open"), CLOSED("Closed") }
