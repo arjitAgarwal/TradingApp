@@ -63,3 +63,8 @@ data class QuoteCacheEntity(
 data class MutualFundEntity(
     @PrimaryKey val schemeCode: String, val name: String, val units: String, val avgNav: String, val nav: String?, val navDate: String?, val addedAt: Long,
 )
+
+/** Hand-added shares of one stock as last recorded (see core AddedShares): how many, and their total cost as a plain string. */
+@Serializable
+@Entity(tableName = "added_stocks")
+data class AddedStockEntity(@PrimaryKey val symbol: String, val qty: Int, val cost: String, val updatedAt: Long)

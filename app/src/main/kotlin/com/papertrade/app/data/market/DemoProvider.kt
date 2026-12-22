@@ -35,7 +35,16 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
         "NSE:RELIANCE-EQ" to ("Reliance Industries" to 2900.0), "NSE:TCS-EQ" to ("Tata Consultancy Services" to 4100.0),
         "NSE:INFY-EQ" to ("Infosys" to 1800.0), "NSE:HDFCBANK-EQ" to ("HDFC Bank" to 1700.0), "NSE:SBIN-EQ" to ("State Bank of India" to 800.0),
     )
-    private val bases = mapOf("NSE:NIFTY50-INDEX" to 25000.0, "BSE:SENSEX-INDEX" to 82000.0) + equities.mapValues { it.value.second }
+    /** Index stocks and ETFs the Market Indices page lists: demo prices only, no demo options or futures on them. */
+    private val listed = mapOf(
+        "NSE:ADANIENT-EQ" to ("Adani Enterprises Limited" to 2385.0), "NSE:ADANIPORTS-EQ" to ("Adani Port & Sez Ltd" to 1825.0),
+        "NSE:APOLLOHOSP-EQ" to ("Apollo Hospitals Enter. L" to 9628.0), "NSE:ASIANPAINT-EQ" to ("Asian Paints Limited" to 2450.0),
+        "NSE:AXISBANK-EQ" to ("Axis Bank Limited" to 1180.0), "NSE:AONENIFTY-EQ" to ("Angel One Nifty 50 ETF" to 27.0),
+        "NSE:BSLNIFTY-EQ" to ("Aditya Birla Sun Life Nifty 50 ETF" to 28.5), "NSE:ENIFTY-EQ" to ("Edelweiss Nifty 50 ETF" to 280.0),
+        "NSE:BSLSENETFG-EQ" to ("Aditya Birla Sun Life BSE Sensex ETF" to 90.0), "NSE:ESENSEX-EQ" to ("Edelweiss BSE Sensex ETF" to 85.0),
+        "NSE:HDFCSENSEX-EQ" to ("HDFC BSE Sensex ETF" to 92.0),
+    )
+    private val bases = mapOf("NSE:NIFTY50-INDEX" to 25000.0, "BSE:SENSEX-INDEX" to 82000.0) + equities.mapValues { it.value.second } + listed.mapValues { it.value.second }
     private val lot = mapOf(Underlying.NIFTY to 75, Underlying.SENSEX to 20)
     private val step = mapOf(Underlying.NIFTY to 50, Underlying.SENSEX to 100)
     private val stockLot = mapOf("RELIANCE" to 500, "TCS" to 175, "INFY" to 400, "HDFCBANK" to 550, "SBIN" to 750)
@@ -133,7 +142,7 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
         equities.filter { it.key.contains(query, true) || it.value.first.contains(query, true) }.map { (s, v) -> info(s, v.first) }
     }
     private fun info(s: String, name: String) = InstrumentInfo(s, name, Segment.EQUITY, 1, BigDecimal("0.05"))
-    override suspend fun equityInfo(symbol: String) = runCatching { info(symbol, equities.getValue(symbol).first) }
+    override suspend fun equityInfo(symbol: String) = runCatching { info(symbol, (equities[symbol] ?: listed.getValue(symbol)).first) }
 
     override suspend fun futures(underlying: Underlying) = runCatching {
         val now = clock()
@@ -174,19 +183,25 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
             val strike = atm + k * r.step
             fun side(t: OptionType): OptionSide {
                 val sym = optSymbol(r, e, strike, t)
-                return OptionSide(optionInfo(r, e, strike, t), sym, demoDerivativeQuote(sym, now)!!.copy(volume = 1000L + abs(k) * 10, openInterest = 50_000L / (1 + abs(k))))
+                // Index-sized volume and OI (crores of units near the money, fewer away from it), fixed for the day per contract.
+                val rnd = java.util.Random(sym.hashCode() * 31L + now.atZone(com.papertrade.core.MarketHours.IST).toLocalDate().toEpochDay())
+                val scale = if (underlying != null) 1.0 else 0.02
+                return OptionSide(optionInfo(r, e, strike, t), sym, demoDerivativeQuote(sym, now)!!.copy(volume = (scale * 3.5e8 / (1 + 0.35 * abs(k)) * (0.6 + 0.8 * rnd.nextDouble())).toLong(),
+                    openInterest = (scale * 1.2e7 / (1 + 0.25 * abs(k)) * (0.6 + 0.8 * rnd.nextDouble())).toLong()))
             }
             OptionRow(BigDecimal(strike), side(OptionType.CE), side(OptionType.PE))
         }
         return OptionChain(underlying, tick(spot), expiries, e, rows, now, QuoteSource.DEMO)
     }
 
-    override suspend fun candles(symbol: String, interval: CandleInterval) = runCatching {
+    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
         val price: (Instant) -> Double = if (priceAt(symbol, clock()) != null) { t -> priceAt(symbol, t)!! }
             else { t -> spot(bases.getValue(Underlying.NIFTY.indexSymbol), symbol, t) }
-        val stepSec = when (interval) { CandleInterval.M1 -> 60L; CandleInterval.M5 -> 300; CandleInterval.M15 -> 900; CandleInterval.H1 -> 3600; CandleInterval.D1 -> 86400 }
+        val base = when (interval) { CandleInterval.M1 -> 60L; CandleInterval.M5 -> 300; CandleInterval.M15 -> 900; CandleInterval.H1 -> 3600; CandleInterval.D1 -> 86400 }
+        // The whole span in at most 400 candles: a long span takes wider steps than the interval.
+        val span = lookbackDays * 86400; val stepSec = maxOf(base, span / 400); val n = (span / stepSec).toInt().coerceAtLeast(1)
         val end = clock().epochSecond / stepSec * stepSec
-        (80 downTo 1).map { i ->
+        (n downTo 1).map { i ->
             val t0 = Instant.ofEpochSecond(end - i * stepSec); val t1 = Instant.ofEpochSecond(end - (i - 1) * stepSec)
             val o = price(t0); val c = price(t1)
             Candle(t0, tick(o), tick(max(o, c) * 1.0005), tick(minOf(o, c) * 0.9995), tick(c), 1000)

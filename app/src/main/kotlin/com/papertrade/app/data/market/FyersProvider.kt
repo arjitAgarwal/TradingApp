@@ -332,15 +332,21 @@ class FyersProvider(
         if (m.isNotEmpty()) expiryEpochs[u] = m
     }
 
-    override suspend fun candles(symbol: String, interval: CandleInterval) = runCatching {
-        val to = clock().epochSecond; val from = to - interval.lookbackDays * 86400
-        val url = "$dataBase/history?symbol=${enc(symbol)}&resolution=${interval.resolution}&date_format=0&range_from=$from&range_to=$to&cont_flag=1"
-        val arr = getJson(url)["candles"] as? JsonArray ?: JsonArray(emptyList())
-        arr.mapNotNull { row ->
-            val r = row.jsonArray; if (r.size < 6) return@mapNotNull null
-            Candle(Instant.ofEpochSecond(r[0].lng() ?: return@mapNotNull null), r[1].dec() ?: return@mapNotNull null, r[2].dec() ?: return@mapNotNull null,
-                r[3].dec() ?: return@mapNotNull null, r[4].dec() ?: return@mapNotNull null, r[5].lng() ?: 0L)
+    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
+        // FYERS serves at most 366 days of daily candles (100 of intraday) per request, so a longer span is fetched in pieces, oldest first.
+        val to = clock().epochSecond; val piece = (if (interval.resolution == "D") 366L else 100L) * 86400
+        val out = ArrayList<Candle>(); var from = to - lookbackDays * 86400
+        while (from < to) {
+            val end = minOf(from + piece, to)
+            val url = "$dataBase/history?symbol=${enc(symbol)}&resolution=${interval.resolution}&date_format=0&range_from=$from&range_to=$end&cont_flag=1"
+            (getJson(url)["candles"] as? JsonArray ?: JsonArray(emptyList())).mapNotNullTo(out) { row ->
+                val r = row.jsonArray; if (r.size < 6) return@mapNotNullTo null
+                Candle(Instant.ofEpochSecond(r[0].lng() ?: return@mapNotNullTo null), r[1].dec() ?: return@mapNotNullTo null, r[2].dec() ?: return@mapNotNullTo null,
+                    r[3].dec() ?: return@mapNotNullTo null, r[4].dec() ?: return@mapNotNullTo null, r[5].lng() ?: 0L)
+            }
+            from = end
         }
+        out.associateBy { it.time }.values.sortedBy { it.time }
     }
 
     /**
