@@ -383,7 +383,7 @@ private fun BottomPills(nav: Nav, u: Underlying?, key: String) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 13.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Pill("Open Orders", "chain_open_orders") { nav.orders(0) }
             Pill("Positions", "chain_positions") { nav.orders(1) }
-            Pill("Charts", "chain_charts", arrow = true) { if (u != null) nav.indexChart(u) else nav.stock(key) }
+            Pill("Charts", "chain_charts", arrow = true) { nav.chart(u?.name ?: key, null) }
             // ⋮ is drawn only; it has no menu yet.
             Box(Modifier.weight(1f).height(36.dp), contentAlignment = Alignment.CenterEnd) {
                 Canvas(Modifier.padding(end = 26.dp).size(4.dp, 18.dp)) { listOf(2f, 9f, 16f).forEach { drawCircle(ChainInk, 2.dp.toPx(), Offset(size.width / 2, it.dp.toPx())) } }

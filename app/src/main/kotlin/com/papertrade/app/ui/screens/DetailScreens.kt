@@ -49,23 +49,6 @@ fun DetailScaffold(title: String, nav: Nav, content: @Composable ColumnScope.() 
 }) { Column(Modifier.padding(it).padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp), content = content) }
 
 @Composable
-fun IndexScreen(c: AppContainer, vm: AppVM, u: Underlying, nav: Nav) {
-    val q = vm.quotes.collectAsState().value[u.indexSymbol]; val provider by vm.provider.collectAsState()
-    DetailScaffold(u.displayName, nav) {
-        QuoteHeader(q, vm)
-        ChartSection(c, u.indexSymbol)
-        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-            StatRow("Open", Fmt.inr(q?.open)); StatRow("High", Fmt.inr(q?.high)); StatRow("Low", Fmt.inr(q?.low)); StatRow("Previous close", Fmt.inr(q?.prevClose))
-            StatRow("Data provider", provider.displayName); StatRow("Last update", Fmt.time(q?.timestamp))
-        } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ nav.chain(u) }, Modifier.weight(1f).testTag("btn_chain")) { Text("Option chain") }
-            OutlinedButton({ nav.futures(u) }, Modifier.weight(1f).testTag("btn_futures")) { Text("Futures") }
-        }
-    }
-}
-
-@Composable
 fun StockScreen(c: AppContainer, vm: AppVM, symbol: String, nav: Nav) {
     val q = vm.quotes.collectAsState().value[symbol]; val lists by vm.watchlists.collectAsState()
     var info by remember { mutableStateOf(vm.info(symbol)) }; var err by remember { mutableStateOf<String?>(null) }
