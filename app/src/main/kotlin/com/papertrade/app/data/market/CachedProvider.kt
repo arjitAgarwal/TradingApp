@@ -15,9 +15,10 @@ import java.time.LocalDate
  * Wraps a live provider so a failed read never leaves a screen empty: every option chain, futures list, candle series, depth,
  * expiry list and futures search it returns is saved to [dir], and when the same read later fails (no login, offline, request
  * limit) the last saved copy is returned instead. Quotes in a saved copy come back as [QuoteSource.CACHED], so the engine
- * treats them as old prices. A read never made successfully still fails.
+ * treats them as old prices. A read never made successfully still fails, except candles: those fall back to any saved span or
+ * interval of the symbol, and at last to one candle from its last saved price ([lastQuote]), so a chart is never empty.
  */
-class CachedProvider(private val live: MarketDataProvider, private val dir: File) : MarketDataProvider by live {
+class CachedProvider(private val live: MarketDataProvider, private val dir: File, private val lastQuote: suspend (String) -> MarketQuote? = { null }) : MarketDataProvider by live {
     override suspend fun optionChain(underlying: Underlying, expiry: LocalDate?, strikesEachSide: Int) =
         chain("chain_${underlying.name}", expiry, live.optionChain(underlying, expiry, strikesEachSide))
     override suspend fun stockOptionChain(symbol: String, expiry: LocalDate?, strikesEachSide: Int) =
@@ -29,10 +30,27 @@ class CachedProvider(private val live: MarketDataProvider, private val dir: File
             j.jsonArray.map { f -> FutureContract(infoOf(f.jsonObject["i"]!!), f.jsonObject["q"]?.let(::quoteOf)) } }
     override suspend fun searchFutures(query: String) =
         keep("searchfutures_$query", live.searchFutures(query), { l -> JsonArray(l.map(::info)) }) { j -> j.jsonArray.map(::infoOf) }
-    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) =
-        keep("candles_${symbol}_${interval.name}_$lookbackDays", live.candles(symbol, interval, lookbackDays), { l ->
-            JsonArray(l.map { c -> JsonArray(listOf(JsonPrimitive(c.time.toEpochMilli()), num(c.open), num(c.high), num(c.low), num(c.close), JsonPrimitive(c.volume))) }) }) { j ->
-            j.jsonArray.map { r -> val a = r.jsonArray; Candle(Instant.ofEpochMilli(a[0].jsonPrimitive.long), a[1].dec, a[2].dec, a[3].dec, a[4].dec, a[5].jsonPrimitive.long) } }
+    override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long): Result<List<Candle>> {
+        val key = "candles_${symbol}_${interval.name}_$lookbackDays"
+        val r = live.candles(symbol, interval, lookbackDays)
+        // An empty answer (a holiday, a closed session) is never saved over real candles, and shows the saved ones instead.
+        r.onSuccess { if (it.isNotEmpty()) runCatching { save(key, candlesJson(it)) } }
+        if (r.getOrNull()?.isNotEmpty() == true) return r
+        load(key)?.let { runCatching { candlesOf(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }?.let { return Result.success(it) }
+        pickCandles(savedCandles(symbol), interval)?.let { return Result.success(it) }
+        runCatching { lastQuote(symbol) }.getOrNull()?.let { return Result.success(listOf(quoteCandle(it, interval))) }
+        return r
+    }
+    private fun candlesJson(l: List<Candle>) = JsonArray(l.map { c -> JsonArray(listOf(JsonPrimitive(c.time.toEpochMilli()), num(c.open), num(c.high), num(c.low), num(c.close), JsonPrimitive(c.volume))) })
+    private fun candlesOf(j: JsonElement) = j.jsonArray.map { r -> val a = r.jsonArray; Candle(Instant.ofEpochMilli(a[0].jsonPrimitive.long), a[1].dec, a[2].dec, a[3].dec, a[4].dec, a[5].jsonPrimitive.long) }
+    /** Every saved candle series of [symbol], whatever its interval and span. */
+    private suspend fun savedCandles(symbol: String): List<Pair<CandleInterval, List<Candle>>> = withContext(Dispatchers.IO) {
+        val prefix = file("candles_${symbol}_").name.removeSuffix(".json")
+        (dir.listFiles() ?: emptyArray()).filter { it.name.startsWith(prefix) && it.name.endsWith(".json") }.mapNotNull { f ->
+            val iv = CandleInterval.values().firstOrNull { it.name == f.name.removePrefix(prefix).substringBefore('_') } ?: return@mapNotNull null
+            runCatching { iv to candlesOf(Json.parseToJsonElement(f.readText())) }.getOrNull()
+        }
+    }
     override suspend fun depth(symbol: String) =
         keep("depth_$symbol", live.depth(symbol), { d -> buildJsonObject {
             put("s", d.symbol); put("b", levels(d.bids)); put("a", levels(d.asks)); d.totalBuyQty?.let { put("tb", it) }; d.totalSellQty?.let { put("ts", it) }
