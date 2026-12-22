@@ -1,5 +1,6 @@
 package com.papertrade.app
 
+import com.papertrade.app.data.db.toCachedQuote
 import android.app.Application
 import com.papertrade.app.data.db.AppDatabase
 import com.papertrade.app.data.market.CachedProvider
@@ -26,8 +27,10 @@ class AppContainer(app: Application, providerOverride: ((DataMode, LiveSource) -
     private val demo = DemoProvider()
     private val fyersLive = FyersProvider(fyersAuth, app.cacheDir)
     // Live reads are saved, and a failed read shows the last saved copy instead of an error.
-    private val fyers = CachedProvider(fyersLive, java.io.File(app.filesDir, "market_cache/fyers"))
-    private val upstox = CachedProvider(UpstoxProvider(upstoxAuth, app.cacheDir), java.io.File(app.filesDir, "market_cache/upstox"))
+    // With no candles saved at all, a chart still gets one candle from the symbol's last saved price.
+    private val lastQuote: suspend (String) -> com.papertrade.app.data.market.MarketQuote? = { s -> db.marketCache().quotesNow().firstOrNull { it.symbol == s }?.toCachedQuote() }
+    private val fyers = CachedProvider(fyersLive, java.io.File(app.filesDir, "market_cache/fyers"), lastQuote)
+    private val upstox = CachedProvider(UpstoxProvider(upstoxAuth, app.cacheDir), java.io.File(app.filesDir, "market_cache/upstox"), lastQuote)
     val trading = TradingRepository(db, settings = { settingsStore.settings.first() })
     val watchlists = WatchlistRepository(db)
     val mutualFunds = MutualFundRepository(db, com.papertrade.app.data.market.MfApi())
