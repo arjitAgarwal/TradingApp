@@ -26,6 +26,13 @@ val branch = git("rev-parse", "--abbrev-ref", "HEAD")
 val (idSuffix, appLabel) = when (branch) { "grow" -> ".grow" to "ALPHA Grow"; "Angel" -> ".angel" to "Angel One"; "Angel_tmp_2" -> ".angelthree" to "Angel Three"; else -> "" to "ALPHA" }
 val commitCount = git("rev-list", "--count", "HEAD").toIntOrNull() ?: 1
 
+// Android only installs an update signed with the same key as the installed app. The default ~/.android/debug.keystore is
+// silently regenerated when lost, so signing.storeFile in local.properties points at a backed-up copy (standard debug
+// passwords). If that file goes missing the build stops instead of signing with another key.
+val signingStore: File? = localProps.getProperty("signing.storeFile", "").trim().takeIf { it.isNotEmpty() }?.let { rootProject.file(it) }
+if (signingStore == null) logger.warn("signing.storeFile is not set in local.properties: signing with this machine's default debug key")
+else require(signingStore.isFile) { "Signing key not found: $signingStore (signing.storeFile in local.properties). Restore it; a new key cannot update installed apps." }
+
 android {
     namespace = "com.papertrade.app"
     compileSdk = 35
@@ -40,6 +47,9 @@ android {
         buildConfigField("String", "FYERS_APP_ID", "\"$fyersAppId\"")
         buildConfigField("String", "FYERS_APP_ID_HASH", "\"${if (fyersAppId.isNotEmpty() && fyersSecret.isNotEmpty()) sha256("$fyersAppId:$fyersSecret") else ""}\"")
         buildConfigField("String", "FYERS_REDIRECT_URI", "\"${localProps.getProperty("fyers.redirectUri", "").trim()}\"")
+    }
+    signingConfigs {
+        getByName("debug") { signingStore?.let { storeFile = it; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
     }
     buildTypes {
         release { isMinifyEnabled = false }
