@@ -55,8 +55,12 @@ object NavIcons {
     private fun PathBuilder.dash() { moveTo(10f, 14.5f); lineTo(14f, 14.5f) }
 
     private fun PathBuilder.rupee() {
-        moveTo(7.1f, 11.2f); lineTo(10.4f, 11.2f); moveTo(7.1f, 13f); lineTo(10.4f, 13f); moveTo(7.6f, 11.2f); curveTo(10.1f, 11.2f, 10.1f, 14.7f, 7.6f, 14.7f); lineTo(9.9f, 17.1f)
+        moveTo(7f, 11.05f); lineTo(10.2f, 11.05f); moveTo(7f, 12.75f); lineTo(10.2f, 12.75f)
+        moveTo(7.15f, 11.05f); curveTo(10.3f, 11.05f, 10.3f, 14.6f, 7.15f, 14.6f); lineTo(6.95f, 14.6f); lineTo(9.3f, 17.3f)
     }
+
+    /** One plain card slanting out of the wallet's top edge. */
+    private fun PathBuilder.walletCard() { moveTo(6.7f, 8.05f); lineTo(14.75f, 3.65f); lineTo(17.3f, 8.05f) }
 
     /** A five-pointed star outline round ([cx], [cy]): points at radius [r], inner corners at [inner]. */
     private fun PathBuilder.starAt(cx: Float, cy: Float, r: Float, inner: Float) {
@@ -93,21 +97,27 @@ object NavIcons {
     }
 
     val wallet = icon("NavWallet") {
-        // The body, open on the right where the clasp crosses its edge; a card slanting out of the top; the clasp pill.
-        line(1.26f) {
-            moveTo(20f, 12.5f); lineTo(20f, 9.85f); arcTo(1.8f, 1.8f, 0f, false, false, 18.2f, 8.05f); lineTo(5.3f, 8.05f); arcTo(1.8f, 1.8f, 0f, false, false, 3.5f, 9.85f)
-            lineTo(3.5f, 18.2f); arcTo(1.8f, 1.8f, 0f, false, false, 5.3f, 20f); lineTo(18.2f, 20f); arcTo(1.8f, 1.8f, 0f, false, false, 20f, 18.2f); lineTo(20f, 15.5f)
+        // The body, open on the right where the clasp crosses its edge; the card; the clasp, round on the left and nearly square on the right.
+        line(1.22f) {
+            moveTo(20f, 12.5f); lineTo(20f, 9.2f); arcTo(1.15f, 1.15f, 0f, false, false, 18.85f, 8.05f); lineTo(4.6f, 8.05f); arcTo(1.15f, 1.15f, 0f, false, false, 3.45f, 9.2f)
+            lineTo(3.45f, 18.95f); arcTo(1.15f, 1.15f, 0f, false, false, 4.6f, 20.1f); lineTo(18.85f, 20.1f); arcTo(1.15f, 1.15f, 0f, false, false, 20f, 18.95f); lineTo(20f, 15.7f)
         }
-        line(1.26f) { moveTo(7.7f, 8.05f); lineTo(14.7f, 3.7f); lineTo(16.9f, 8.05f); moveTo(12.3f, 8.05f); lineTo(15.8f, 5.9f) }
-        line(1.26f) { roundRect(16f, 12.5f, 21f, 15.5f, 1.5f) }
-        line(1.1f) { rupee() }
+        line(1.22f) { walletCard() }
+        line(1.22f) {
+            moveTo(17.45f, 12.5f); lineTo(20.45f, 12.5f); arcTo(0.45f, 0.45f, 0f, false, true, 20.9f, 12.95f); lineTo(20.9f, 15.25f); arcTo(0.45f, 0.45f, 0f, false, true, 20.45f, 15.7f)
+            lineTo(17.45f, 15.7f); arcTo(1.6f, 1.6f, 0f, false, true, 17.45f, 12.5f); close()
+        }
+        line(1.05f) { rupee() }
     }
     /** The selected ACCOUNT: a solid blue body behind the same card outline, with a white ₹ and a white clasp inside its right edge. */
     val walletSelected = icon("NavWalletSelected") {
-        line(1.26f, Accent) { moveTo(7.7f, 8.05f); lineTo(14.7f, 3.7f); lineTo(16.9f, 8.05f); moveTo(12.3f, 8.05f); lineTo(15.8f, 5.9f) }
-        solid(width = 1.26f) { roundRect(3.5f, 8.05f, 20.4f, 20f, 1.8f) }
-        path(fill = SolidColor(Color.White)) { roundRect(16.1f, 12.75f, 19.6f, 15.25f, 1.25f) }
-        line(1.1f, Color.White) { rupee() }
+        line(1.22f, Accent) { walletCard() }
+        solid(width = 1.22f) { roundRect(3.45f, 8.05f, 20.4f, 20.1f, 1.15f) }
+        path(fill = SolidColor(Color.White)) {
+            moveTo(17.35f, 12.75f); lineTo(19.3f, 12.75f); arcTo(0.3f, 0.3f, 0f, false, true, 19.6f, 13.05f); lineTo(19.6f, 15.15f); arcTo(0.3f, 0.3f, 0f, false, true, 19.3f, 15.45f)
+            lineTo(17.35f, 15.45f); arcTo(1.35f, 1.35f, 0f, false, true, 17.35f, 12.75f); close()
+        }
+        line(1.05f, Color.White) { rupee() }
     }
 
     // Portfolio header and summary card.
