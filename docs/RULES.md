@@ -2,7 +2,9 @@
 
 **Money:** all arithmetic is `BigDecimal`; cash amounts rounded HALF_UP to 2 dp, prices kept to 6 dp. Never use Kotlin `/` on BigDecimal (it truncates) — use `Dec.div`.
 
-**Units:** equity quantity = shares; futures/options quantity = lots, `multiplier` = lot size from provider metadata (never hardcoded). P&L = Δprice × qty × multiplier.
+**Units:** equity quantity = shares; futures/options quantity = lots, `multiplier` = lot size from provider metadata (never hardcoded). P&L = Δprice × qty × multiplier. On MCX the multiplier is how much a lot's P&L moves per ₹1 of quoted price (crude oil 100 barrels, natural gas 1,250 mmBtu, gold 100 because it is priced per 10 g).
+
+**Commodities (MCX):** futures and options on crude oil, natural gas, gold, silver, copper and zinc follow the same rules as other futures and options. Session: Mon–Fri 09:00–23:30 IST, or to 23:55 while the US is off daylight saving time. An option chain is priced off the future its options are written on (the first one expiring on or after them); there is no spot. Expiry is not settled or devolved: exit before it.
 
 **Execution reference price:** BUY → ask, SELL → bid. If missing, LTP ± configurable slippage (bps), rounded against the trader to the tick (labelled "LTP model": LTP is not guaranteed executable).
 
@@ -26,4 +28,4 @@
 
 **Margin (simulated, NOT broker margin):** futures 12% of notional; short options 15% of *strike* notional (uncovered short loss is not capped at premium). Orders that would leave available cash < 0 are rejected, except risk-reducing fills. Open (unfilled) orders do not reserve margin; the check repeats at fill time.
 
-**Charges:** illustrative brokerage/STT/exchange/SEBI/stamp/GST rates in `Config.kt` — assumptions, not official; toggle in Settings.
+**Charges:** MCX contracts have their own rates (CTT 0.01% on futures sells, 0.05% on option sells). All are illustrative: brokerage/STT/exchange/SEBI/stamp/GST rates in `Config.kt` — assumptions, not official; toggle in Settings.

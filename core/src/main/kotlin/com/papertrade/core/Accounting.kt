@@ -8,7 +8,7 @@ private val HUNDRED = BigDecimal(100)
 object ChargeCalculator {
     /** Itemised charges for one fill. Turnover = price x qty x multiplier. Rounded to 2 dp. */
     fun charges(model: ChargeModel, inst: Instrument, side: Side, qty: Int, price: BigDecimal): BigDecimal {
-        val r = model.forSegment(inst.segment)
+        val r = model.forInstrument(inst)
         val turnover = price * BigDecimal(qty) * BigDecimal(inst.multiplier)
         val pct = { v: BigDecimal -> Dec.div(turnover * v, HUNDRED) }
         val brokeragePct = pct(r.brokeragePctOfTurnover)
