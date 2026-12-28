@@ -628,7 +628,7 @@ internal fun DepthCard(d: com.papertrade.app.data.market.MarketDepth?, q: Market
                     Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(b?.qty?.toString() ?: "", fontSize = 13.sp, modifier = Modifier.weight(0.7f))
                         Text(b?.let { Fmt.rupee(it.price) } ?: "", fontSize = 13.sp, color = Gain, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f))
-                        Text(a?.let { Fmt.rupee(it.price) } ?: "", fontSize = 13.sp, color = Loss, modifier = Modifier.weight(1f).padding(start = 16.dp))
+                        Text(a?.let { Fmt.rupee(it.price) } ?: "", fontSize = 13.sp, color = Loss, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Visible, modifier = Modifier.weight(1f).padding(start = 16.dp))
                         Text(a?.qty?.toString() ?: "", fontSize = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(0.7f))
                     }
                 }
