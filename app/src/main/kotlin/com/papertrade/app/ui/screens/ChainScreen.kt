@@ -83,7 +83,7 @@ private fun ChainBody(vm: AppVM, key: String, cv: ChainVM, nav: Nav, onIndex: (S
     val chain = ui.chain
     var mode by rememberSaveable { mutableStateOf(ChainMode.LTP) }
     var action by remember { mutableStateOf<String?>(null) }; var searching by remember { mutableStateOf(false) }; var tuning by remember { mutableStateOf(false) }
-    val spotSymbol = u?.indexSymbol ?: key
+    val spotSymbol = u?.indexSymbol ?: chain?.future?.symbol ?: key // commodity options are written on a future
     val symbols = chain?.rows.orEmpty().flatMap { listOfNotNull(it.call?.symbol, it.put?.symbol) } + spotSymbol
     DisposableEffect(symbols) { vm.subscribe("chain", symbols.toSet()); onDispose { vm.unsubscribe("chain") } }
     val spot = quotes[spotSymbol]?.ltp ?: chain?.underlyingLtp
@@ -118,7 +118,7 @@ private fun ChainBody(vm: AppVM, key: String, cv: ChainVM, nav: Nav, onIndex: (S
                     // Live ticks for the price; volume, OI and IV from the chain read when a tick lacks them.
                     fun live(s: OptionSide?) = s?.let { quotes[it.symbol]?.let { q -> q.copy(volume = q.volume ?: it.quote.volume, openInterest = q.openInterest ?: it.quote.openInterest, impliedVol = q.impliedVol ?: it.quote.impliedVol) } ?: it.quote }
                     val maxOi = chain.rows.maxOfOrNull { r -> maxOf(live(r.call)?.openInterest ?: 0L, live(r.put)?.openInterest ?: 0L) } ?: 0L
-                    val expiryAt = chain.selectedExpiry.atTime(15, 30).atZone(MarketHours.IST).toInstant()
+                    val expiryAt = chain.selectedExpiry.atTime(MarketHours.closeTime(key, chain.selectedExpiry)).atZone(MarketHours.IST).toInstant()
                     val years = maxOf(60L, java.time.Duration.between(now, expiryAt).seconds) / 31_536_000.0
                     LazyColumn(Modifier.fillMaxSize().testTag("chain_table"), state = listState, contentPadding = PaddingValues(bottom = 80.dp)) {
                         chain.rows.forEachIndexed { i, r ->
@@ -137,7 +137,7 @@ private fun ChainBody(vm: AppVM, key: String, cv: ChainVM, nav: Nav, onIndex: (S
             }
         }
         BasketRow()
-        BottomPills(nav, u, key)
+        BottomPills(nav, u, chain?.future?.symbol ?: key)
     }
     if (searching && chain != null) StrikeSearch({ searching = false }) { target ->
         searching = false
@@ -174,8 +174,8 @@ private fun CardStrip(vm: AppVM, key: String, chain: OptionChain?, onBack: () ->
         Row(Modifier.fillMaxSize().horizontalScroll(scroll).padding(start = 58.dp, end = 3.5.dp)) {
             keys.forEachIndexed { i, k -> val u = Underlying.values().firstOrNull { it.name == k }; val on = k == key
                 if (i > 0) Box(Modifier.fillMaxHeight().padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { VerticalDivider(Modifier.height(36.dp), color = Color(0xFFEAEBEF)) }
-                val q = quotes[u?.indexSymbol ?: k] ?: chain?.underlyingLtp?.takeIf { on }?.let { MarketQuote(k, it, timestamp = chain.asOf, source = chain.source) }
-                val exp = (if (u != null) expiries[u] else chain?.expiries)?.let { nextIndexExpiry(it, now) }
+                val q = quotes[u?.indexSymbol ?: chain?.future?.symbol ?: k] ?: chain?.underlyingLtp?.takeIf { on }?.let { MarketQuote(k, it, timestamp = chain.asOf, source = chain.source) }
+                val exp = (if (u != null) expiries[u] else chain?.expiries)?.let { nextIndexExpiry(it, now, k) }
                 val shape = RoundedCornerShape(4.dp)
                 Column(Modifier.widthIn(min = 183.dp).width(IntrinsicSize.Max).height(52.dp).clip(shape).then(if (on) Modifier.background(SpotBg).border(1.dp, CardBorder, shape) else Modifier)
                     .clickable(enabled = !on) { onIndex(k) }.padding(start = 8.5.dp, end = 9.5.dp).testTag("chain_card_$k")) {
@@ -383,7 +383,8 @@ private fun BottomPills(nav: Nav, u: Underlying?, key: String) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 13.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Pill("Open Orders", "chain_open_orders") { nav.orders(0) }
             Pill("Positions", "chain_positions") { nav.orders(1) }
-            Pill("Charts", "chain_charts", arrow = true) { nav.chart(u?.name ?: key, null) }
+            // A commodity whose chain never loaded has no contract to chart.
+            Pill("Charts", "chain_charts", arrow = true) { if (Commodity.ofKey(key) == null) nav.chart(u?.name ?: key, null) }
             // ⋮ is drawn only; it has no menu yet.
             Box(Modifier.weight(1f).height(36.dp), contentAlignment = Alignment.CenterEnd) {
                 Canvas(Modifier.padding(end = 26.dp).size(4.dp, 18.dp)) { listOf(2f, 9f, 16f).forEach { drawCircle(ChainInk, 2.dp.toPx(), Offset(size.width / 2, it.dp.toPx())) } }

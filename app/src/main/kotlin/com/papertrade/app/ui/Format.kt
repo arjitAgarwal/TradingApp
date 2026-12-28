@@ -26,6 +26,11 @@ object Fmt {
     private val timeFmt = DateTimeFormatter.ofPattern("dd MMM, HH:mm:ss").withZone(MarketHours.IST)
     fun time(i: Instant?) = i?.let { timeFmt.format(it) + " IST" } ?: "—"
     private val expiryFmt = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
+    /** Exchange tag of a contract or stock: "NSE FO", "BSE", or plain "MCX". Demo symbols are "DEMO:…" and show where the real one trades. */
+    fun exchange(symbol: String, underlying: String?, contract: Boolean): String = when {
+        com.papertrade.core.Mcx.isMcx(symbol) -> "MCX"
+        else -> (symbol.substringBefore(':').takeIf { it != "DEMO" } ?: if (underlying == "SENSEX") "BSE" else "NSE") + if (contract) " FO" else ""
+    }
     /** Groww-style label: "NIFTY 19 Oct 22650 Call", "RELIANCE 27 Oct Fut", or the bare ticker for equities. */
     fun label(symbol: String, info: com.papertrade.app.data.market.InstrumentInfo?): String =
         labelParts(symbol, info).let { (main, kind) -> if (kind == null) main else "$main $kind" }

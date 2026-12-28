@@ -43,6 +43,8 @@ places a real order or moves money. Network use is read-only market data.
   fyers-apiv3 SDK).
 - Option chains: NIFTY and SENSEX (`optionChain`), and F&O stocks by symbol (`stockOptionChain`, FYERS and DEMO; demo
   stock options expire on the last Tuesday of the month). Upstox has no stock chains yet and says so.
+- MCX commodities (`Commodity` in `Commodities.kt`, HOME's Commodity tab): symbols start "MCX:" or "DEMO:MCX-"; test with
+  `Mcx.isMcx`. Use the `MarketHours` calls that take a symbol, since MCX trades until 23:30/23:55. Lot units come from `McxLots`.
 - Upstox polls every 1 s. Its V3 feed is unit-tested only; don't test Upstox live unless asked.
 - The emulator runs FYERS live; Upstox is not logged in there.
 
