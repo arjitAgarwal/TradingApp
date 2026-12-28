@@ -300,7 +300,7 @@ private fun HoldingChart(provider: com.papertrade.app.data.market.MarketDataProv
                         drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                     }
                 }
-                closes != null -> Text("No prices for this range", fontSize = 12.sp, color = RangeGrey)
+                closes != null -> {} // no prices for this range: stay blank, no message
             }
         }
         Spacer(Modifier.height(25.dp))
