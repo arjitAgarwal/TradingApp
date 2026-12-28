@@ -44,25 +44,34 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
         "NSE:BSLSENETFG-EQ" to ("Aditya Birla Sun Life BSE Sensex ETF" to 90.0), "NSE:ESENSEX-EQ" to ("Edelweiss BSE Sensex ETF" to 85.0),
         "NSE:HDFCSENSEX-EQ" to ("HDFC BSE Sensex ETF" to 92.0),
     )
-    private val bases = mapOf("NSE:NIFTY50-INDEX" to 25000.0, "BSE:SENSEX-INDEX" to 82000.0) + equities.mapValues { it.value.second } + listed.mapValues { it.value.second }
+    private class DemoCommodity(val base: Double, val lot: Int, val step: Int, val tick: String, val optTick: String = "0.05")
+    /** Demo commodities: made-up prices per barrel, mmBtu, 10 g or kg. */
+    private val commodities = mapOf(
+        Commodity.CRUDEOIL to DemoCommodity(6000.0, 100, 50, "1", "0.1"), Commodity.CRUDEOILM to DemoCommodity(6000.0, 10, 50, "1"),
+        Commodity.NATURALGAS to DemoCommodity(320.0, 1250, 5, "0.1"), Commodity.NATGASMINI to DemoCommodity(320.0, 250, 5, "0.1"),
+        Commodity.GOLD to DemoCommodity(140000.0, 100, 500, "1", "0.5"), Commodity.GOLDM to DemoCommodity(140000.0, 10, 500, "1", "0.5"),
+        Commodity.SILVER to DemoCommodity(220000.0, 30, 1000, "1", "0.5"), Commodity.SILVERM to DemoCommodity(220000.0, 5, 1000, "1", "0.5"),
+        Commodity.COPPER to DemoCommodity(1200.0, 2500, 10, "0.05"), Commodity.ZINC to DemoCommodity(300.0, 5000, 5, "0.05"))
+    private val bases = mapOf("NSE:NIFTY50-INDEX" to 25000.0, "BSE:SENSEX-INDEX" to 82000.0) + commodities.map { (c, d) -> c.key to d.base } + equities.mapValues { it.value.second } + listed.mapValues { it.value.second }
     private val lot = mapOf(Underlying.NIFTY to 75, Underlying.SENSEX to 20)
     private val step = mapOf(Underlying.NIFTY to 50, Underlying.SENSEX to 100)
     private val stockLot = mapOf("RELIANCE" to 500, "TCS" to 175, "INFY" to 400, "HDFCBANK" to 550, "SBIN" to 750)
     private val ymd = DateTimeFormatter.ofPattern("yyMMdd")
 
     private fun bd(v: Double, scale: Int = 2) = BigDecimal(v).setScale(scale, RoundingMode.HALF_EVEN)
-    private fun tick(v: Double) = BigDecimal(Math.round(v * 20.0) / 20.0).setScale(2, RoundingMode.HALF_EVEN)
+    private val nickel = BigDecimal("0.05")
+    private fun tick(v: Double, size: BigDecimal = nickel) = (BigDecimal(v).divide(size, 0, RoundingMode.HALF_EVEN) * size).setScale(2)
 
     private fun spot(base: Double, key: String, at: Instant): Double {
         val t = at.epochSecond.toDouble(); val ph = (key.hashCode() % 628) / 100.0
         return base * (1 + 0.006 * sin(t / 300.0 + ph) + 0.002 * sin(t / 37.0 + ph * 2))
     }
 
-    private fun quoteFor(symbol: String, p: Double, base: Double, at: Instant, bidAsk: Boolean = true): MarketQuote {
-        val ltp = tick(p); val prev = tick(base)
-        return MarketQuote(symbol, ltp, open = prev, high = tick(max(p, base) * 1.001), low = tick(minOf(p, base) * 0.999), prevClose = prev,
+    private fun quoteFor(symbol: String, p: Double, base: Double, at: Instant, size: BigDecimal = nickel): MarketQuote {
+        val ltp = tick(p, size); val prev = tick(base, size)
+        return MarketQuote(symbol, ltp, open = prev, high = tick(max(p, base) * 1.001, size), low = tick(minOf(p, base) * 0.999, size), prevClose = prev,
             change = ltp - prev, changePct = ((ltp - prev) * BigDecimal(100)).divide(prev, 2, RoundingMode.HALF_EVEN),
-            bid = if (bidAsk) ltp - BigDecimal("0.05") else null, ask = if (bidAsk) ltp + BigDecimal("0.05") else null,
+            bid = ltp - size, ask = ltp + size,
             timestamp = at, source = QuoteSource.DEMO)
     }
 
@@ -81,11 +90,24 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
             .filter { !it.isBefore(today) }.take(n).toList()
     }
 
-    /** What a demo derivative is written on: an index or an F&O stock. [name] heads its symbols, e.g. "DEMO:RELIANCE261124 2900CE". */
-    private data class Root(val name: String, val displayName: String, val spotSymbol: String, val lot: Int, val step: Int)
+    /** Demo commodity futures: the 19th of each month for crude oil, the 26th for the rest, or the Friday before a weekend. */
+    private fun commodityExpiries(c: Commodity, n: Int): List<LocalDate> {
+        val today = clock().atZone(zone).toLocalDate(); val day = if (c.name.startsWith("CRUDE")) 19 else 26
+        return generateSequence(today.withDayOfMonth(day)) { it.plusMonths(1) }.map(::weekday).filter { !it.isBefore(today) }.take(n).toList()
+    }
+    private fun weekday(d: LocalDate) = when (d.dayOfWeek) { DayOfWeek.SATURDAY -> d.minusDays(1); DayOfWeek.SUNDAY -> d.minusDays(2); else -> d }
+
+    /** What a demo derivative is written on: an index, an F&O stock or a commodity. [name] heads its symbols, e.g. "DEMO:RELIANCE261124 2900CE". */
+    private data class Root(val name: String, val displayName: String, val spotSymbol: String, val lot: Int, val step: Int,
+                            val underlying: String = name, val futTick: BigDecimal = BigDecimal("0.05"), val optTick: BigDecimal = futTick) {
+        fun tickOf(symbol: String) = if (symbol.endsWith("FUT")) futTick else optTick
+    }
     private val roots: List<Root> = Underlying.values().map { Root(it.name, it.displayName, it.indexSymbol, lot.getValue(it), step.getValue(it)) } +
         equities.map { (s, v) -> val n = s.removePrefix("NSE:").removeSuffix("-EQ")
-            Root(n, n, s, stockLot.getValue(n), when { v.second >= 3000 -> 50; v.second >= 1000 -> 20; else -> 10 }) }
+            Root(n, n, s, stockLot.getValue(n), when { v.second >= 3000 -> 50; v.second >= 1000 -> 20; else -> 10 }) } +
+        commodities.map { (c, d) -> Root("MCX-${c.name}", c.name, c.key, d.lot, d.step, c.name, BigDecimal(d.tick), BigDecimal(d.optTick)) }
+    private fun root(c: Commodity) = roots.first { it.spotSymbol == c.key }
+    private fun futureInfo(r: Root, e: LocalDate) = InstrumentInfo("DEMO:${r.name}${e.format(ymd)}FUT", "${r.displayName} FUT $e (demo)", Segment.FUTURES, r.lot, r.futTick, e, underlying = r.underlying)
     private fun root(u: Underlying) = roots.first { it.name == u.name }
     /** The root of a demo derivative symbol: its name is followed straight away by the yyMMdd expiry. */
     private fun rootOf(s: String): Root? = s.removePrefix("DEMO:").let { b -> roots.firstOrNull { b.startsWith(it.name) && b.getOrNull(it.name.length)?.isDigit() == true } }
@@ -99,7 +121,7 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
     }
 
     private fun optionInfo(r: Root, e: LocalDate, strike: Int, t: OptionType) = InstrumentInfo(
-        optSymbol(r, e, strike, t), "${r.displayName} $strike ${t.name} $e (demo)", Segment.OPTION, r.lot, BigDecimal("0.05"), e, BigDecimal(strike), t, r.name)
+        optSymbol(r, e, strike, t), "${r.displayName} $strike ${t.name} $e (demo)", Segment.OPTION, r.lot, r.optTick, e, BigDecimal(strike), t, r.underlying)
 
     override suspend fun quotes(symbols: List<String>): Result<List<MarketQuote>> = runCatching {
         val now = clock()
@@ -114,12 +136,12 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
 
     private fun demoDerivativeQuote(s: String, now: Instant): MarketQuote? {
         val r = rootOf(s) ?: return null
-        return quoteFor(s, derivativePrice(s, r, spot(bases.getValue(r.spotSymbol), r.spotSymbol, now)), derivativePrice(s, r, bases.getValue(r.spotSymbol)), now)
+        return quoteFor(s, derivativePrice(s, r, spot(bases.getValue(r.spotSymbol), r.spotSymbol, now)), derivativePrice(s, r, bases.getValue(r.spotSymbol)), now, r.tickOf(s))
     }
 
     /** A demo future or option priced off the given index or stock price. */
     private fun derivativePrice(s: String, r: Root, spot: Double): Double {
-        if (s.endsWith("FUT")) return spot * 1.002
+        if (s.endsWith("FUT")) return if (com.papertrade.core.Mcx.isMcx(s)) spot else spot * 1.002 // a commodity has no spot price of its own
         val body = s.removePrefix("DEMO:${r.name}"); val strike = body.substring(6, body.length - 2).toInt()
         return optionPrice(spot, strike, if (s.endsWith("CE")) OptionType.CE else OptionType.PE)
     }
@@ -131,7 +153,7 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
     /** Five made-up levels each side, a tick apart from the demo bid/ask; quantities are whole lots and fixed per symbol. */
     override suspend fun depth(symbol: String) = runCatching {
         val q = quotes(listOf(symbol)).getOrThrow().singleOrNull() ?: throw ProviderException("No demo price for $symbol", ProviderException.Kind.UNSUPPORTED)
-        val lotSize = rootOf(symbol)?.lot ?: 1; val tickSize = BigDecimal("0.05")
+        val lotSize = rootOf(symbol)?.lot ?: 1; val tickSize = rootOf(symbol)?.tickOf(symbol) ?: nickel
         fun qty(i: Int, side: Int) = lotSize.toLong() * (1 + abs((symbol.hashCode() + i * 31 + side * 7) % 9))
         val bids = (0 until 5).map { i -> DepthLevel(q.bid!! - tickSize * BigDecimal(i), qty(i, 1)) }
         val asks = (0 until 5).map { i -> DepthLevel(q.ask!! + tickSize * BigDecimal(i), qty(i, 2)) }
@@ -155,13 +177,12 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
     /** Index futures on the weekly expiries [futures] uses; stock futures monthly, on the last Tuesday. */
     override suspend fun searchFutures(query: String) = runCatching {
         val q = query.trim(); if (q.length < 2) return@runCatching emptyList()
-        roots.filter { r -> r.name.contains(q, true) || r.displayName.contains(q, true) || equities[r.spotSymbol]?.first?.contains(q, true) == true }
+        roots.filter { r -> r.name.contains(q, true) || r.displayName.contains(q, true) || equities[r.spotSymbol]?.first?.contains(q, true) == true || Commodity.of(r.underlying) != null && Commodity.matches(r.underlying, q) }
             .sortedWith(compareBy({ !it.name.equals(q, true) }, { !it.name.startsWith(q, true) }, { it.name }))
             .flatMap { r ->
                 val u = Underlying.values().firstOrNull { it.name == r.name }
-                (if (u != null) nextExpiries(u, 3) else monthlyExpiries(3)).map { e ->
-                    InstrumentInfo("DEMO:${r.name}${e.format(ymd)}FUT", "${r.displayName} FUT $e (demo)", Segment.FUTURES, r.lot, BigDecimal("0.05"), e, underlying = r.name)
-                }
+                val c = Commodity.of(r.underlying)
+                (if (u != null) nextExpiries(u, 3) else if (c != null) commodityExpiries(c, 3) else monthlyExpiries(3)).map { e -> futureInfo(r, e) }
             }
     }
 
@@ -173,6 +194,16 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
         val r = roots.firstOrNull { it.spotSymbol == symbol && Underlying.values().none { u -> u.name == it.name } }
             ?: throw ProviderException("No options are traded on ${symbol.substringAfter(':').removeSuffix("-EQ")}", ProviderException.Kind.UNSUPPORTED)
         chain(r, null, monthlyExpiries(3), expiry, strikesEachSide)
+    }
+
+    override suspend fun commodityFutures() = runCatching { Commodity.values().flatMap { c -> commodityExpiries(c, 3).map { futureInfo(root(c), it) } } }
+
+    /** Commodity options expire three days before the future they are written on (the Friday before, over a weekend). */
+    override suspend fun commodityChain(commodity: Commodity, expiry: LocalDate?, strikesEachSide: Int) = runCatching {
+        val today = clock().atZone(zone).toLocalDate()
+        val futureOf = commodityExpiries(commodity, 4).associateBy { weekday(it.minusDays(3)) }.filterKeys { !it.isBefore(today) }.entries.take(3).associate { it.key to it.value }
+        val e = expiry ?: futureOf.keys.first(); val r = root(commodity)
+        chain(r, null, futureOf.keys.toList(), e, strikesEachSide).copy(future = futureOf[e]?.let { futureInfo(r, it) })
     }
 
     private fun chain(r: Root, underlying: Underlying?, expiries: List<LocalDate>, expiry: LocalDate?, strikesEachSide: Int): OptionChain {
@@ -191,7 +222,7 @@ class DemoProvider(private val clock: () -> Instant = { Instant.now() }, private
             }
             OptionRow(BigDecimal(strike), side(OptionType.CE), side(OptionType.PE))
         }
-        return OptionChain(underlying, tick(spot), expiries, e, rows, now, QuoteSource.DEMO)
+        return OptionChain(underlying, tick(spot, r.futTick), expiries, e, rows, now, QuoteSource.DEMO)
     }
 
     override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
