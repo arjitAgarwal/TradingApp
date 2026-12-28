@@ -164,10 +164,10 @@ class FyersProvider(
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
     /** Quotes received while the market is (likely) closed are tagged CACHED: shown with a timestamp, never fillable. */
-    private fun sourceNow(now: Instant) = if (MarketHours.isLikelyOpen(now)) QuoteSource.LIVE else QuoteSource.CACHED
+    private fun sourceNow(now: Instant, symbol: String) = if (MarketHours.isLikelyOpen(now, symbol)) QuoteSource.LIVE else QuoteSource.CACHED
 
     override suspend fun quotes(symbols: List<String>): Result<List<MarketQuote>> = runCatching {
-        val now = clock(); val src = sourceNow(now)
+        val now = clock()
         symbols.distinct().chunked(50).flatMap { chunk ->
             val d = getJson("$dataBase/quotes?symbols=${enc(chunk.joinToString(","))}")["d"] as? JsonArray ?: JsonArray(emptyList())
             d.mapNotNull { el ->
@@ -177,7 +177,7 @@ class FyersProvider(
                 val ltp = v["lp"].dec() ?: return@mapNotNull null
                 MarketQuote(sym, ltp, v["open_price"].dec(), v["high_price"].dec(), v["low_price"].dec(), v["prev_close_price"].dec(),
                     v["ch"].dec(), v["chp"].dec(), v["bid"].dec()?.takeIf { it.signum() > 0 }, v["ask"].dec()?.takeIf { it.signum() > 0 },
-                    v["volume"].lng(), null, null, now, src)
+                    v["volume"].lng(), null, null, now, sourceNow(now, sym))
             }
         }
     }
@@ -197,12 +197,15 @@ class FyersProvider(
     // ---- symbol master (lot size / tick / expiry / strike come from here, never hardcoded) ----
     private class MasterRow(val ticker: String, val name: String, val lot: Int, val tick: BigDecimal, val expiry: LocalDate?, val underlying: String, val strike: BigDecimal?, val opt: OptionType?)
     private val masterMutex = Mutex()
+    private val mcxLots = McxLots(http, cacheDir)
     private val masterCache = HashMap<String, List<MasterRow>>()
 
     /**
      * Column layout assumed from FYERS' symbol-master docs: 0 fyToken, 1 description, 2 instrument type, 3 min lot size, 4 tick size,
      * 8 expiry (epoch s), 9 symbol ticker, 13 underlying symbol, 15 strike, 16 option type (CE/PE/XX). VERIFY against the
      * current docs; rows that fail validation are dropped (a contract without verified lot/tick is not tradable).
+     * MCX_COM is different: it gives every lot size as 1 (orders are in lots), so the units in a lot come from [McxLots] by
+     * exchange token (column 12), and only the [Commodity] contracts are kept.
      */
     private suspend fun master(segment: String): List<MasterRow> = masterMutex.withLock {
         masterCache[segment]?.let { return it }
@@ -217,12 +220,14 @@ class FyersProvider(
                 } catch (e: IOException) { if (!file.exists()) throw ProviderException("Cannot download symbol master: ${e.message}", ProviderException.Kind.NETWORK, e) }
             }
         }
+        val mcxLots = if (segment == MCX) mcxLots.load(clock().atZone(MarketHours.IST).toLocalDate()) else null
         val rows = withContext(Dispatchers.IO) {
             file.useLines { lines ->
                 lines.mapNotNull { line ->
                     val c = line.split(',')
                     if (c.size < 17) return@mapNotNull null
-                    val lot = c[3].trim().toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                    if (mcxLots != null && c[13].trim() !in Commodity.NAMES) return@mapNotNull null
+                    val lot = (if (mcxLots != null) mcxLots[c[12].trim()] else c[3].trim().toIntOrNull())?.takeIf { it > 0 } ?: return@mapNotNull null
                     val tick = c[4].trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 } ?: return@mapNotNull null
                     val exp = c[8].trim().toLongOrNull()?.takeIf { it > 0 }?.let { Instant.ofEpochSecond(it).atZone(MarketHours.IST).toLocalDate() }
                     val strike = c[15].trim().toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
@@ -263,9 +268,9 @@ class FyersProvider(
     override suspend fun searchFutures(query: String) = runCatching {
         val q = query.trim().uppercase(); if (q.length < 2) return@runCatching emptyList()
         val today = clock().atZone(MarketHours.IST).toLocalDate()
-        // NSE_FO has NIFTY, BANKNIFTY and the stocks; SENSEX and BANKEX futures are on BSE_FO.
-        (master("NSE_FO") + runCatching { master("BSE_FO") }.getOrDefault(emptyList())).asSequence()
-            .filter { it.opt == null && it.ticker.endsWith("FUT") && it.expiry != null && !it.expiry.isBefore(today) && it.underlying.contains(q, true) }
+        // NSE_FO has NIFTY, BANKNIFTY and the stocks; SENSEX and BANKEX futures are on BSE_FO; crude oil, gold and so on are on MCX.
+        (master("NSE_FO") + runCatching { master("BSE_FO") }.getOrDefault(emptyList()) + runCatching { master(MCX) }.getOrDefault(emptyList())).asSequence()
+            .filter { it.opt == null && it.ticker.endsWith("FUT") && it.expiry != null && !it.expiry.isBefore(today) && (it.underlying.contains(q, true) || it.underlying in Commodity.NAMES && Commodity.matches(it.underlying, q)) }
             .sortedWith(compareBy({ !it.underlying.equals(q, true) }, { !it.underlying.startsWith(q, true) }, { it.underlying }, { it.expiry }))
             .take(30).map { it.toInfo() }.toList()
     }
@@ -289,6 +294,12 @@ class FyersProvider(
         chainFor(symbol, root, null, "NSE_FO", expiry, strikesEachSide)
     }
 
+    override suspend fun commodityFutures() = runCatching { nearCommodityFutures(master(MCX).map { it.toInfo() }, clock().atZone(MarketHours.IST).toLocalDate()) }
+
+    override suspend fun commodityChain(commodity: Commodity, expiry: LocalDate?, strikesEachSide: Int) = runCatching {
+        commodityChainFrom(commodity, master(MCX).filter { it.underlying == commodity.name }.map { it.toInfo() }, expiry, strikesEachSide, clock(), ::quotes)
+    }
+
     /** The chain of [symbol] (an index or a stock); contract metadata comes from the [segment] symbol master. */
     private suspend fun chainFor(symbol: String, label: String, underlying: Underlying?, segment: String, expiry: LocalDate?, strikesEachSide: Int): OptionChain {
         // Note: the chain's `timestamp` param selects an expiry by epoch; the nearest expiry is returned when omitted.
@@ -302,7 +313,7 @@ class FyersProvider(
         rememberEpochs(symbol, data)
         val expiries = (data["expiryData"] as? JsonArray).orEmpty().mapNotNull { runCatching { LocalDate.parse(it.jsonObject["date"].str(), dateFmt) }.getOrNull() }
         val chain = (data["optionsChain"] as? JsonArray).orEmpty().map { it.jsonObject }
-        val now = clock(); val src = sourceNow(now)
+        val now = clock(); val src = sourceNow(now, symbol)
         val under = chain.firstOrNull { it["strike_price"].dec()?.signum() == -1 || it["strike_price"].str() == "-1" }?.get("ltp").dec()
         val master = master(segment).associateBy { it.ticker }
         val rows = sortedMapOf<BigDecimal, Pair<OptionSide?, OptionSide?>>()
@@ -363,7 +374,8 @@ class FyersProvider(
             // Standard's 5,000/day can't afford 3 s polling all session, so these get 15 s there.
             val streamed = symOf.values.toSet(); val leftover = syms.filter { it !in streamed && it !in unknownSymbols }
             val poller = if (leftover.isEmpty()) null else launch {
-                while (true) { quotes(leftover).onSuccess { it.forEach { q -> send(q) } }; delay(if (prime) pollIntervalMs else 15_000L) }
+                var ask = leftover // all of them once, then the ones whose market is open
+                while (true) { if (ask.isNotEmpty()) quotes(ask).onSuccess { it.forEach { q -> send(q) }; ask = openNow(leftover, clock()) }; delay(if (prime) pollIntervalMs else 15_000L) }
             }
             val last = HashMap<String, MarketQuote>()
             try {
@@ -414,7 +426,7 @@ class FyersProvider(
         val ch = close?.let { ltp - it }
         val pct = if (ch != null && close.signum() != 0) ch.multiply(BigDecimal(100)).divide(close, 2, RoundingMode.HALF_UP) else null
         return MarketQuote(symbol, ltp, d(u.open) ?: prev?.open, d(u.high) ?: prev?.high, d(u.low) ?: prev?.low, close, ch, pct,
-            d(u.bid) ?: prev?.bid, d(u.ask) ?: prev?.ask, u.volume ?: prev?.volume, u.oi ?: prev?.openInterest, null, now, sourceNow(now))
+            d(u.bid) ?: prev?.bid, d(u.ask) ?: prev?.ask, u.volume ?: prev?.volume, u.oi ?: prev?.openInterest, null, now, sourceNow(now, symbol))
     }
 
     /** Symbol -> HSM topic. Looked up once per symbol via FYERS' symbol-token API (as the official SDK does) and remembered. */
@@ -452,6 +464,8 @@ class FyersProvider(
 
     /** Sockets stay open for hours: no read timeout; FYERS' own ping (every 10 s) keeps the connection alive. */
     private val streamHttp by lazy { http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
+
+    private companion object { const val MCX = "MCX_COM" }
 }
 
 /** Keeps request rate under provider limits (blocks rather than risk an account block). */

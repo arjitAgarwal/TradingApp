@@ -20,8 +20,10 @@ import com.papertrade.app.ui.theme.PaperTheme
 
 class MainActivity : ComponentActivity() {
     private val hub get() = (application as PaperTradeApp).container.hub
-    override fun onStart() { super.onStart(); hub.foreground.value = true }
-    override fun onStop() { super.onStop(); hub.foreground.value = false }
+    // Counted, not set: with two copies of this activity stacked, the old one stops after the new one has started.
+    override fun onStart() { super.onStart(); started++; hub.foreground.value = true }
+    override fun onStop() { super.onStop(); started--; hub.foreground.value = started > 0 }
+    private companion object { var started = 0 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

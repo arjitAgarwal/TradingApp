@@ -56,7 +56,7 @@ data class InstrumentInfo(
 data class OptionSide(val info: InstrumentInfo?, val symbol: String, val quote: MarketQuote)
 data class OptionRow(val strike: BigDecimal, val call: OptionSide?, val put: OptionSide?)
 data class OptionChain(
-    /** The index, or null for a stock's chain. */
+    /** The index, or null for a stock's or commodity's chain. */
     val underlying: Underlying?,
     val underlyingLtp: BigDecimal?,
     val expiries: List<LocalDate>,
@@ -64,6 +64,8 @@ data class OptionChain(
     val rows: List<OptionRow>,
     val asOf: Instant,
     val source: QuoteSource,
+    /** The future a commodity's options are written on; null for index and stock chains. */
+    val future: InstrumentInfo? = null,
 )
 
 /** One price level of the order book: price and the quantity (units, not lots) resting there. */
@@ -122,6 +124,12 @@ interface MarketDataProvider {
      */
     suspend fun stockOptionChain(symbol: String, expiry: LocalDate?, strikesEachSide: Int = 12): Result<OptionChain> =
         Result.failure(ProviderException("$displayName can't show stock option chains yet", ProviderException.Kind.UNSUPPORTED))
+    /** Futures of every [Commodity], in its order and nearest expiry first; no quotes, callers subscribe. */
+    suspend fun commodityFutures(): Result<List<InstrumentInfo>> =
+        Result.failure(ProviderException("$displayName can't list commodities yet", ProviderException.Kind.UNSUPPORTED))
+    /** Option chain of a commodity; [OptionChain.future] is what it is written on. [expiry] null = nearest. */
+    suspend fun commodityChain(commodity: Commodity, expiry: LocalDate?, strikesEachSide: Int = 12): Result<OptionChain> =
+        Result.failure(ProviderException("$displayName can't show commodity option chains yet", ProviderException.Kind.UNSUPPORTED))
     /** Market depth (best five each side) for one symbol; [ProviderException.Kind.UNSUPPORTED] where a provider has none. */
     suspend fun depth(symbol: String): Result<MarketDepth> =
         Result.failure(ProviderException("$displayName can't show market depth yet", ProviderException.Kind.UNSUPPORTED))

@@ -211,7 +211,6 @@ private fun OrderPage(info: InstrumentInfo, vm: AppVM, side: Side, onClose: () -
 /** Back arrow, "NIFTY [NSE FO]" over the contract, and the price with ▲/▼ and the day's change on the right. */
 @Composable
 private fun OrderHeader(info: InstrumentInfo, q: com.papertrade.app.data.market.MarketQuote?, onClose: () -> Unit) {
-    val exchange = info.symbol.substringBefore(':').takeIf { it != "DEMO" } ?: if (info.underlying == "SENSEX") "BSE" else "NSE"
     val name = info.underlying ?: info.symbol.substringAfter(':').removeSuffix("-EQ")
     val contract = info.expiry?.let { e -> "${e.format(java.time.format.DateTimeFormatter.ofPattern("dd-MMM-yy", java.util.Locale.ENGLISH)).uppercase()} " +
         (info.optionType?.let { "${info.strike?.stripTrailingZeros()?.toPlainString() ?: ""} ${it.name}" } ?: "FUT") }
@@ -221,7 +220,7 @@ private fun OrderHeader(info: InstrumentInfo, q: com.papertrade.app.data.market.
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                Text(if (info.segment == Segment.EQUITY) exchange else "$exchange FO", fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)
+                Text(Fmt.exchange(info.symbol, info.underlying, info.segment != Segment.EQUITY), fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp)
                     .background(PageGrey, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
             }
             contract?.let { Text(it, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
