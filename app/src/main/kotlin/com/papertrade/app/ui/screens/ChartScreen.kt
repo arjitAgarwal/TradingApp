@@ -146,7 +146,7 @@ private class ChartWeb(ctx: Context, onToolDone: () -> Unit, onAbout: () -> Unit
 
 private fun contractLabel(i: InstrumentInfo?, symbol: String) = when {
     i?.optionType != null && i.strike != null -> "${i.underlying ?: ""} ${i.strike.stripTrailingZeros().toPlainString()} ${i.optionType}".trim()
-    i?.expiry != null && i.underlying != null -> "${i.underlying} FUT"
+    i?.expiry != null && i.underlying != null -> "${i.underlying} FUT${if (com.papertrade.core.Mcx.isMcx(symbol)) i.expiry.format(java.time.format.DateTimeFormatter.ofPattern(" d MMM", java.util.Locale.ENGLISH)) else ""}"
     else -> symbol.substringAfter(':').removeSuffix("-EQ").removeSuffix("-INDEX")
 }
 
@@ -166,7 +166,7 @@ fun ChartScreen(vm: AppVM, key: String, contract: String?, nav: Nav) {
     LaunchedEffect(key, provider) {
         if (u != null) { if (atm.first == null) vm.optionChain(u, null, 2).onSuccess { ch -> val s = vm.quotes.value[base]?.ltp ?: ch.underlyingLtp
             ch.rows.minByOrNull { r -> s?.let { (r.strike - it).abs() } ?: r.strike }?.let { r -> atm = r.call?.symbol to r.put?.symbol } } }
-        else vm.equityInfo(key)
+        else if (!com.papertrade.core.Mcx.isMcx(key)) vm.equityInfo(key)
     }
     val card2 = contract ?: atm.first
     var sym by rememberSaveable(key) { mutableStateOf(base) }
@@ -180,8 +180,8 @@ fun ChartScreen(vm: AppVM, key: String, contract: String?, nav: Nav) {
 
     // Candles for the charted symbol and interval; a failed read leaves the last bars (or none) on screen, without a message.
     var bars by remember { mutableStateOf<List<Bar>>(emptyList()) }
-    val exch = sym.substringBefore(':').takeIf { it != "DEMO" } ?: if (u == Underlying.SENSEX) "BSE" else "NSE"
-    val name = (if (sym == base) (u?.name ?: contractLabel(null, key)) else contractLabel(vm.info(sym), sym)) + " · " + exch
+    val exch = Fmt.exchange(sym, u?.name, false)
+    val name = (if (sym == base) (u?.name ?: contractLabel(vm.info(key), key)) else contractLabel(vm.info(sym), sym)) + " · " + exch
     LaunchedEffect(sym, iv, provider, reload) {
         provider.candles(sym, iv.interval, iv.days).onSuccess { c -> val b = toBars(c, iv)
             bars = quotes[sym]?.let { merge(b, it, iv) } ?: b
@@ -220,7 +220,9 @@ fun ChartScreen(vm: AppVM, key: String, contract: String?, nav: Nav) {
                     drawLine(Color.White, Offset(a, 0f), Offset(b, size.height / 2), w, StrokeCap.Round); drawLine(Color.White, Offset(b, size.height / 2), Offset(a, size.height), w, StrokeCap.Round) }
             }
         }
-        TradeSheet(nav, u, key, sym, atm)
+        // A commodity contract's chain is its commodity's.
+        val chainKey = vm.info(key)?.takeIf { com.papertrade.core.Mcx.isMcx(key) }?.let { Commodity.of(it.underlying)?.key } ?: key
+        TradeSheet(nav, u, key, chainKey, sym, atm)
     }
     if (indicators) IndicatorsDialog(ChartPrefs.ind, { indicators = false }) { ChartPrefs.ind = it }
     if (about) AlertDialog(onDismissRequest = { about = false }, containerColor = Color.White, title = { Text("Charts") },
@@ -240,7 +242,7 @@ private fun Cards(vm: AppVM, u: Underlying?, base: String, contract: String?, sy
     Box(Modifier.fillMaxWidth().height(46.dp)) {
         Row(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).padding(start = 47.5.dp, top = 4.5.dp, end = 8.dp)) {
             listOfNotNull(base, contract).forEach { s -> val on = s == sym; val q = quotes[s]; val shape = RoundedCornerShape(2.dp)
-                val title = if (s == base) u?.name ?: contractLabel(null, s) else contractLabel(vm.info(s), s)
+                val title = if (s == base) u?.name ?: contractLabel(vm.info(s), s) else contractLabel(vm.info(s), s)
                 val exp = if (s == base) u?.let { expiries[it] }?.let { nextIndexExpiry(it, now) } else null
                 Column(Modifier.widthIn(min = 187.5.dp).width(IntrinsicSize.Max).height(38.dp).clip(shape).then(if (on) Modifier.background(CardBg).border(1.dp, CardRim, shape) else Modifier)
                     .clickable(enabled = !on) { onPick(s) }.padding(start = 13.5.dp, end = 13.dp).testTag("chart_card_$s")) {
@@ -410,7 +412,7 @@ private val Clock = DateTimeFormatter.ofPattern("HH:mm:ss")
  * BUY PUT on the nearest expiry's at-the-money strike, or BUY / SELL for a stock. Each opens the order ticket.
  */
 @Composable
-private fun TradeSheet(nav: Nav, u: Underlying?, key: String, sym: String, atm: Pair<String?, String?>) {
+private fun TradeSheet(nav: Nav, u: Underlying?, key: String, chainKey: String, sym: String, atm: Pair<String?, String?>) {
     Column(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding()) {
         HorizontalDivider(color = PillRim)
         Box(Modifier.fillMaxWidth().height(22.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(40.dp, 4.dp).background(PillRim, CircleShape)) }
@@ -418,7 +420,7 @@ private fun TradeSheet(nav: Nav, u: Underlying?, key: String, sym: String, atm: 
             SheetPill("Trade", true, "chart_trade") {}
             SheetPill("Open Orders", false, "chart_open_orders") { nav.orders(0) }
             SheetPill("Positions", false, "chart_positions") { nav.orders(1) }
-            SheetPill("Option Chain", false, "chart_chain") { if (u != null) nav.chain(u) else nav.stockChain(key) }
+            SheetPill("Option Chain", false, "chart_chain") { if (u != null) nav.chain(u) else nav.stockChain(chainKey) }
             Box(Modifier.size(44.dp, 30.dp), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(4.dp, 18.dp)) { listOf(2f, 9f, 16f).forEach { drawCircle(TvInk, 2.dp.toPx(), Offset(size.width / 2, it.dp.toPx())) } }
             }

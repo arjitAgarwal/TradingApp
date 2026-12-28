@@ -15,8 +15,13 @@ data class ChargeRates(
     val gstPct: BigDecimal,
 )
 
-data class ChargeModel(val equity: ChargeRates, val futures: ChargeRates, val options: ChargeRates) {
-    fun forSegment(s: Segment) = when (s) { Segment.EQUITY -> equity; Segment.FUTURES -> futures; Segment.OPTION -> options }
+data class ChargeModel(val equity: ChargeRates, val futures: ChargeRates, val options: ChargeRates,
+                       val commodityFutures: ChargeRates = futures, val commodityOptions: ChargeRates = options) {
+    fun forInstrument(i: Instrument) = when (i.segment) {
+        Segment.EQUITY -> equity
+        Segment.FUTURES -> if (Mcx.isMcx(i.id)) commodityFutures else futures
+        Segment.OPTION -> if (Mcx.isMcx(i.id)) commodityOptions else options
+    }
 
     companion object {
         private fun d(s: String) = BigDecimal(s)
@@ -24,6 +29,9 @@ data class ChargeModel(val equity: ChargeRates, val futures: ChargeRates, val op
             equity = ChargeRates(d("0"), d("0"), d("0.1"), d("0.1"), d("0.00297"), d("0.0001"), d("0.015"), d("18")),
             futures = ChargeRates(d("20"), d("0.03"), d("0"), d("0.02"), d("0.00173"), d("0.0001"), d("0.002"), d("18")),
             options = ChargeRates(d("20"), d("0.03"), d("0"), d("0.1"), d("0.03503"), d("0.0001"), d("0.003"), d("18")),
+            // MCX non-agri: CTT (in the STT columns) on the sell side only.
+            commodityFutures = ChargeRates(d("20"), d("0.03"), d("0"), d("0.01"), d("0.0021"), d("0.0001"), d("0.002"), d("18")),
+            commodityOptions = ChargeRates(d("20"), d("0.03"), d("0"), d("0.05"), d("0.0418"), d("0.0001"), d("0.003"), d("18")),
         )
         private val NO_CHARGES = ChargeRates(d("0"), d("0"), d("0"), d("0"), d("0"), d("0"), d("0"), d("0"))
         val ZERO = ChargeModel(NO_CHARGES, NO_CHARGES, NO_CHARGES)

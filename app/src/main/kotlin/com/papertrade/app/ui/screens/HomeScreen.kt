@@ -44,14 +44,14 @@ import com.papertrade.app.ui.theme.Accent
 
 // HOME, laid out from the reference at 360 dp: grey bands between white sections, hairline cards, near-black titles.
 private val HomeGrey = Color(0xFFF5F6FA); private val HomeLine = Color(0xFFE4E6EA); internal val HomeDisc = Color(0xFFF3F6FA)
-private val HomeTitle = Color(0xFF3C3F47); private val HomeText = Color(0xFF282B33); private val HomeLabel = Color(0xFF42454E); private val ShortcutInk = Color(0xFF1E2129)
+private val HomeTitle = Color(0xFF3C3F47); internal val HomeText = Color(0xFF282B33); private val HomeLabel = Color(0xFF42454E); private val ShortcutInk = Color(0xFF1E2129)
 private val HomeTabInk = Color(0xFF545D6B); private val HomeHint = Color(0xFFAEB8C3); private val GlyphInk = Color(0xFF22262F)
 private val Lavender = Color(0xFFE6EBFA); internal val Mint = Color(0xFFDDF3ED); private val OverviewFill = Color(0xFFF2F5FB)
 private val ProfileDot = Color(0xFFDC4A52)
 private val CardShape = RoundedCornerShape(6.dp)
 
 @Composable internal fun bandColor() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceVariant else HomeGrey
-@Composable private fun lineColor() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.outlineVariant else HomeLine
+@Composable internal fun lineColor() = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.outlineVariant else HomeLine
 @Composable internal fun ink(c: Color) = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.onSurface else c
 
 /** Large caps that fill "Stocks You're Interested In" after the watchlists' own stocks. */
@@ -138,13 +138,14 @@ internal fun HomeTabs(selected: HomeTab, onSelect: (HomeTab) -> Unit) {
     }
 }
 
-/** HOME below the index strip: the Stocks page, the Options strikes under F&O, and a note for the kinds with no prices yet. */
+/** HOME below the index strip: the Stocks page, the Options strikes under F&O, the MCX futures under Commodity, and a note for Mutual Funds. */
 @Composable
 internal fun HomePage(vm: AppVM, nav: Nav, tab: HomeTab, onViewAll: () -> Unit) = when (tab) {
     HomeTab.STOCKS -> StocksHome(vm, nav, onViewAll)
     HomeTab.FNO -> OptionsTab(vm, nav)
-    HomeTab.MF, HomeTab.COMMODITY -> Box(Modifier.fillMaxSize().padding(24.dp).testTag("home_soon"), contentAlignment = Alignment.TopCenter) {
-        Text(if (tab == HomeTab.MF) "Mutual fund prices are coming soon." else "Commodity prices are coming soon.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    HomeTab.COMMODITY -> CommodityHome(vm, nav)
+    HomeTab.MF -> Box(Modifier.fillMaxSize().padding(24.dp).testTag("home_soon"), contentAlignment = Alignment.TopCenter) {
+        Text("Mutual fund prices are coming soon.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -219,7 +220,7 @@ private fun ShortcutCard(text: String, disc: Color, tag: String, modifier: Modif
  * null), [content] 53 dp down, then 16 dp.
  */
 @Composable
-private fun HomeSection(title: String, onViewAll: (() -> Unit)?, showViewAll: Boolean = onViewAll != null, content: @Composable () -> Unit) {
+internal fun HomeSection(title: String, onViewAll: (() -> Unit)?, showViewAll: Boolean = onViewAll != null, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 15.dp).height(24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, color = ink(HomeTitle), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

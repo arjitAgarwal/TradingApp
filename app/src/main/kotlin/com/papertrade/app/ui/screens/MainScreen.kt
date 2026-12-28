@@ -250,14 +250,13 @@ private fun SearchResults(vm: AppVM, nav: Nav, query: String) {
 /** A futures search result: "RELIANCE [NSE FO] [FUT]" over the expiry, price and day change on the right, then ☆. Tap to add to a watchlist. */
 @Composable
 private fun FutureSearchRow(i: com.papertrade.app.data.market.InstrumentInfo, q: MarketQuote?, starred: Boolean, onAdd: () -> Unit) {
-    val exchange = i.symbol.substringBefore(':').takeIf { it != "DEMO" } ?: if (i.underlying == "SENSEX") "BSE" else "NSE"
     val ink = MaterialTheme.colorScheme.onSurface
     Column(Modifier.fillMaxWidth().clickable(onClick = onAdd).testTag("fut_${i.symbol}")) {
         Row(Modifier.padding(start = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(i.underlying ?: i.symbol.substringAfter(':'), fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Spacer(Modifier.width(6.dp)); SearchTag("$exchange FO", Color(0xFF4F5866), Color(0xFFEEF1F8))
+                    Spacer(Modifier.width(6.dp)); SearchTag(Fmt.exchange(i.symbol, i.underlying, true), Color(0xFF4F5866), Color(0xFFEEF1F8))
                     Spacer(Modifier.width(6.dp)); SearchTag("FUT", Color(0xFFD9534F), Color(0xFFFDECEC))
                 }
                 Text(i.expiry?.format(rowDate)?.uppercase() ?: "", fontSize = 13.sp, lineHeight = 18.sp, color = Color(0xFF4F5866), modifier = Modifier.padding(top = 6.dp))
@@ -321,9 +320,9 @@ private fun IndexCards(vm: AppVM, onIndex: (Underlying) -> Unit) {
 }
 
 /** The next expiry still to come: today's counts only until the 15:30 IST close. Null if the list has none left. */
-internal fun nextIndexExpiry(expiries: List<java.time.LocalDate>, now: java.time.Instant): java.time.LocalDate? {
+internal fun nextIndexExpiry(expiries: List<java.time.LocalDate>, now: java.time.Instant, symbol: String = ""): java.time.LocalDate? {
     val z = now.atZone(com.papertrade.core.MarketHours.IST)
-    val from = if (z.toLocalTime().isBefore(java.time.LocalTime.of(15, 30))) z.toLocalDate() else z.toLocalDate().plusDays(1)
+    val from = if (z.toLocalTime().isBefore(com.papertrade.core.MarketHours.closeTime(symbol, z.toLocalDate()))) z.toLocalDate() else z.toLocalDate().plusDays(1)
     return expiries.filter { !it.isBefore(from) }.minOrNull()
 }
 
@@ -447,11 +446,10 @@ private fun MenuHeader(text: String) = Text(text, fontSize = 12.sp, fontWeight =
 
 /** Row label: ("NIFTY", "03-NOV-26 23350 PE • NSE FO"), ("NIFTY", "24-NOV-26 FUT • NSE FO"), or ("RELIANCE", "NSE") for stocks. */
 private fun rowLabel(symbol: String, info: com.papertrade.app.data.market.InstrumentInfo?): Pair<String, String> {
-    // Demo symbols are "DEMO:…"; show the exchange the real contract trades on.
-    val exchange = symbol.substringBefore(':').takeIf { it != "DEMO" } ?: if (info?.underlying == "SENSEX") "BSE" else "NSE"
+    val exchange = Fmt.exchange(symbol, info?.underlying, info?.expiry != null)
     val e = info?.expiry ?: return symbol.substringAfter(':').removeSuffix("-EQ") to exchange
     val what = info.optionType?.let { "${info.strike?.stripTrailingZeros()?.toPlainString() ?: ""} ${it.name}" } ?: "FUT"
-    return (info.underlying ?: symbol.substringAfter(':')) to "${e.format(rowDate).uppercase()} $what • $exchange FO"
+    return (info.underlying ?: symbol.substringAfter(':')) to "${e.format(rowDate).uppercase()} $what • $exchange"
 }
 private val rowDate = java.time.format.DateTimeFormatter.ofPattern("dd-MMM-yy", java.util.Locale.ENGLISH)
 
@@ -522,13 +520,15 @@ internal fun QuickActionSheet(vm: AppVM, nav: Nav, symbol: String, q: MarketQuot
         // One request every 5 s while the sheet is open; a live market that has shut won't change, so read it once.
         while (true) {
             vm.depth(symbol).fold({ depth = it; depthError = null }, { depthError = it.message })
-            if (vm.provider.value.mode != DataMode.DEMO && !com.papertrade.core.MarketHours.isLikelyOpen(java.time.Instant.now())) break
+            if (vm.provider.value.mode != DataMode.DEMO && !com.papertrade.core.MarketHours.isLikelyOpen(java.time.Instant.now(), symbol)) break
             kotlinx.coroutines.delay(5_000)
         }
     }
-    // Index contracts open the index's chain and chart; a stock or stock contract opens the stock's.
+    // Index contracts open the index's chain and chart; a stock or stock contract opens the stock's. A commodity contract
+    // opens its commodity's chain and its own chart.
     val idx = Underlying.values().firstOrNull { it.name == info?.underlying }
-    val stock = if (symbol.endsWith("-EQ")) symbol else info?.underlying?.takeIf { idx == null }?.let { "NSE:$it-EQ" }
+    val mcx = com.papertrade.core.Mcx.isMcx(symbol)
+    val stock = if (symbol.endsWith("-EQ")) symbol else if (mcx) com.papertrade.app.data.market.Commodity.of(info?.underlying)?.key else info?.underlying?.takeIf { idx == null }?.let { "NSE:$it-EQ" }
     // Same text as the watchlist row, but with the month in normal case: "03-Nov-26 23350 PE • NSE FO".
     val label = rowLabel(symbol, info).let { (n, sub) -> n to (info?.expiry?.format(rowDate)?.let { d -> sub.replace(d.uppercase(), d) } ?: sub) }
     val c = Fmt.color(q?.change, MaterialTheme.colorScheme.onSurface)
@@ -575,7 +575,7 @@ internal fun QuickActionSheet(vm: AppVM, nav: Nav, symbol: String, q: MarketQuot
                         Icon(if (inList) NavIcons.watchStarOn else NavIcons.watchStar, if (inList) "Remove from watchlist" else "Add to watchlist", Modifier.size(22.dp), tint = Color.Unspecified)
                     }
                     SheetPillButton(NavIcons.chainLink, "Option Chain", "quick_chain", enabled = idx != null || stock != null) { onClose(); if (idx != null) nav.chain(idx) else stock?.let(nav.stockChain) }
-                    SheetPillButton(NavIcons.candles, "Charts", "quick_charts", enabled = idx != null || stock != null, ownColors = true) { onClose(); if (idx != null) nav.chart(idx.name, symbol.takeIf { it != idx.indexSymbol }) else stock?.let { nav.chart(it, symbol.takeIf { s -> s != it }) } }
+                    SheetPillButton(NavIcons.candles, "Charts", "quick_charts", enabled = idx != null || stock != null, ownColors = true) { onClose(); if (idx != null) nav.chart(idx.name, symbol.takeIf { it != idx.indexSymbol }) else if (mcx) nav.chart(symbol, null) else stock?.let { nav.chart(it, symbol.takeIf { s -> s != it }) } }
                 }
                 if (info == null) Text("Contract details unavailable, so this can't be traded right now.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp))
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
