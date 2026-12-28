@@ -232,7 +232,7 @@ private fun IndexChart(provider: MarketDataProvider, symbol: String, onCharts: (
                 val path = Path(); closes.forEachIndexed { i, v -> val x = i * step; val y = ((1 - (v - lo) / span) * size.height).toFloat(); if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
                 drawPath(path, if (closes.last() < closes.first()) AssetLoss else AssetGain, style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            closes != null -> Text("No prices for this range", fontSize = 12.sp, color = MiRange)
+            closes != null -> {} // no prices for this range: stay blank, no message
         }
     }
     Box(Modifier.fillMaxWidth().padding(top = 26.dp).height(26.dp)) {

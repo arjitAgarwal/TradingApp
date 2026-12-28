@@ -171,19 +171,22 @@ class AppVM(private val c: AppContainer) : ViewModel() {
     suspend fun optionChain(u: Underlying, expiry: LocalDate?, strikesEachSide: Int = 10) = provider.value.optionChain(u, expiry, strikesEachSide).onSuccess { ch ->
         ch.rows.forEach { r -> listOfNotNull(r.call, r.put).forEach { s -> s.info?.let { c.contracts[s.symbol] = it }; c.hub.seed(s.quote) } }
     }
-    // Each index's nearest chain is read once a live provider answers, so there is a saved copy to show later even for a chain
+    // Each index's nearest chain, then crude oil's and natural gas's, is read once a live provider answers, so there is a saved copy to show later even for a chain
     // never opened (no login, offline). A failed read is retried a minute later; no network is used without a login.
     init {
         viewModelScope.launch {
             c.hub.provider.collectLatest { p ->
                 val saver = p as? CachedProvider ?: return@collectLatest
                 Underlying.values().forEach { u -> while (true) { c.hub.foreground.first { it }; if (saver.saveNearestChain(u)) break; delay(60_000) } }
+                listOf(Commodity.CRUDEOIL, Commodity.NATURALGAS).forEach { m -> while (true) { c.hub.foreground.first { it }; if (saver.saveNearestChain(m)) break; delay(60_000) } }
             }
         }
     }
     suspend fun depth(symbol: String) = provider.value.depth(symbol)
     suspend fun search(q: String) = provider.value.searchEquities(q)
     suspend fun searchFutures(q: String) = provider.value.searchFutures(q)
+    /** Commodity futures, nearest first per commodity; listed ones become tradable. */
+    suspend fun commodityFutures() = provider.value.commodityFutures().onSuccess { l -> l.forEach { c.contracts[it.symbol] = it } }
     suspend fun equityInfo(symbol: String) = provider.value.equityInfo(symbol).onSuccess { c.contracts[symbol] = it }
 }
 
@@ -203,9 +206,10 @@ class CandlesVM(private val c: AppContainer, private val symbol: String) : ViewM
 
 data class ChainUi(val chain: OptionChain? = null, val error: String? = null, val loading: Boolean = true, val offline: Boolean = false)
 
-/** Option chain of [key]: an index name ("NIFTY") or a stock symbol ("NSE:RELIANCE-EQ"). */
+/** Option chain of [key]: an index name ("NIFTY"), a stock symbol ("NSE:RELIANCE-EQ") or a [Commodity.key] ("MCX:CRUDEOIL"). */
 class ChainVM(private val c: AppContainer, private val key: String) : ViewModel() {
     private val u = Underlying.values().firstOrNull { it.name == key }
+    private val commodity = Commodity.ofKey(key)
     val ui = MutableStateFlow(ChainUi())
     private var expiry: LocalDate? = null
     /** Strikes asked for on each side of the money (the chain's settings button). */
@@ -220,8 +224,9 @@ class ChainVM(private val c: AppContainer, private val key: String) : ViewModel(
             while (true) {
                 c.hub.foreground.first { it } // no refreshes while the app is in the background
                 val p = c.hub.provider.value
-                (if (u != null) p.optionChain(u, expiry, strikes.value) else p.stockOptionChain(key, expiry, strikes.value)).fold({ ch ->
+                (if (u != null) p.optionChain(u, expiry, strikes.value) else if (commodity != null) p.commodityChain(commodity, expiry, strikes.value) else p.stockOptionChain(key, expiry, strikes.value)).fold({ ch ->
                     ch.rows.forEach { r -> listOfNotNull(r.call, r.put).forEach { s -> s.info?.let { c.contracts[s.symbol] = it }; c.hub.seed(s.quote) } }
+                    ch.future?.let { c.contracts[it.symbol] = it }
                     expiry = ch.selectedExpiry
                     ui.value = ChainUi(ch)
                 }, { e ->
@@ -229,8 +234,10 @@ class ChainVM(private val c: AppContainer, private val key: String) : ViewModel(
                     ui.update { it.copy(error = e.message, loading = false, offline = k == ProviderException.Kind.NETWORK) }
                 })
                 // Market closed: the loaded chain won't change, so stop instead of re-reading it. Live data only.
-                if (ui.value.chain != null && ui.value.chain?.source != com.papertrade.core.QuoteSource.DEMO && !com.papertrade.core.MarketHours.isLikelyOpen(Instant.now())) break
-                delay(15_000) // 1 request / 15 s = ~480 per 2-hour session, inside FYERS's free 5,000/day
+                if (ui.value.chain != null && ui.value.chain?.source != com.papertrade.core.QuoteSource.DEMO && !com.papertrade.core.MarketHours.isLikelyOpen(Instant.now(), key)) break
+                // 1 request / 15 s = ~480 per 2-hour session, inside FYERS's free 5,000/day. A commodity chain takes three, so it is
+                // re-read each minute; its prices tick through the quote feed meanwhile.
+                delay(if (commodity != null) 60_000 else 15_000)
             }
         }
     }

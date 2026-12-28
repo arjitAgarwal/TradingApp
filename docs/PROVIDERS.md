@@ -29,6 +29,11 @@ This app is a paper-trading app with charts and a quote cache, so **using the FY
 - Quotes: 50 symbols per request (Standard).
 - Token: access token expires daily ~06:00–06:30 IST (error codes -8, -15, -16, -17). Login also returns a ~15-day refresh token; `FyersAuth` swaps it + PIN at `POST /api/v3/validate-refresh-token` (grant_type, appIdHash, refresh_token, pin) for a new access token. Auth code exchange: `POST /api/v3/validate-authcode` (grant_type, appIdHash, code). Not yet verified live.
 
+## MCX commodities
+- FYERS' `MCX_COM.csv` gives lot size 1 for every contract (orders are in lots). The real units per lot come from `qty_multiplier` in Upstox's public `MCX.json.gz` (no login), matched on exchange token (`McxLots`). Upstox's own `lot_size` is wrong for some contracts (GOLD 1, ZINC 5), so it is not used either. A contract with no multiplier is not offered.
+- Commodity chains are put together from the contract list and plain quotes: about 3 requests a read, re-read each minute.
+- FYERS verified live on 28 Dec 2026 (stream, quotes, depth, crude oil chain). Upstox MCX is unit-tested only.
+
 ## Unverified assumptions (must be checked with a real account)
 - Exact base URL `https://api-t1.fyers.in/data`, endpoint paths (`/quotes`, `/history`, `/options-chain-v3`) and quote field names (`lp`, `ch`, `chp`, `open_price`, `prev_close_price`, `bid`, `ask`, `volume`).
 - Symbol-master CSV column positions (lot size col 3, tick 4, expiry 8, ticker 9, underlying 13, strike 15, option type 16). Rows failing validation are dropped, so a contract with unknown lot size is never tradable.

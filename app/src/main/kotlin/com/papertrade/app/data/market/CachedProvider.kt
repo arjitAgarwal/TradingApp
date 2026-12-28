@@ -23,6 +23,9 @@ class CachedProvider(private val live: MarketDataProvider, private val dir: File
         chain("chain_${underlying.name}", expiry, live.optionChain(underlying, expiry, strikesEachSide))
     override suspend fun stockOptionChain(symbol: String, expiry: LocalDate?, strikesEachSide: Int) =
         chain("stockchain_$symbol", expiry, live.stockOptionChain(symbol, expiry, strikesEachSide))
+    override suspend fun commodityChain(commodity: Commodity, expiry: LocalDate?, strikesEachSide: Int) =
+        chain("mcxchain_${commodity.name}", expiry, live.commodityChain(commodity, expiry, strikesEachSide))
+    override suspend fun commodityFutures() = keep("mcxfutures", live.commodityFutures(), { l -> JsonArray(l.map(::info)) }) { j -> j.jsonArray.map(::infoOf) }
     override suspend fun optionExpiries(underlying: Underlying) =
         keep("expiries_${underlying.name}", live.optionExpiries(underlying), { l -> JsonArray(l.map { JsonPrimitive(it.toString()) }) }) { j -> j.jsonArray.map { LocalDate.parse(it.str) } }
     override suspend fun futures(underlying: Underlying) =
@@ -61,6 +64,8 @@ class CachedProvider(private val live: MarketDataProvider, private val dir: File
     /** Reads [underlying]'s nearest chain from the live provider only and saves it; true if that worked (a saved copy doesn't count). */
     suspend fun saveNearestChain(underlying: Underlying, strikesEachSide: Int = 15) = live.optionChain(underlying, null, strikesEachSide).also { chain("chain_${underlying.name}", null, it) }.isSuccess
 
+    suspend fun saveNearestChain(commodity: Commodity, strikesEachSide: Int = 15) = live.commodityChain(commodity, null, strikesEachSide).also { chain("mcxchain_${commodity.name}", null, it) }.isSuccess
+
     /** A chain read for the nearest expiry is saved as "nearest" and under its own date, so either kind of read finds it later. */
     private suspend fun chain(base: String, expiry: LocalDate?, r: Result<OptionChain>): Result<OptionChain> {
         r.onSuccess { ch -> if (expiry == null) save("${base}_near", chainJson(ch)); save("${base}_${ch.selectedExpiry}", chainJson(ch)) }
@@ -79,13 +84,13 @@ class CachedProvider(private val live: MarketDataProvider, private val dir: File
     private suspend fun load(key: String): JsonElement? = withContext(Dispatchers.IO) { runCatching { file(key).takeIf { it.exists() }?.readText()?.let(Json::parseToJsonElement) }.getOrNull() }
 
     private fun chainJson(c: OptionChain) = buildJsonObject {
-        c.underlying?.let { put("u", it.name) }; c.underlyingLtp?.let { put("ltp", num(it)) }
+        c.underlying?.let { put("u", it.name) }; c.underlyingLtp?.let { put("ltp", num(it)) }; c.future?.let { put("fut", info(it)) }
         put("ex", JsonArray(c.expiries.map { JsonPrimitive(it.toString()) })); put("sel", c.selectedExpiry.toString()); put("t", c.asOf.toEpochMilli())
         put("rows", JsonArray(c.rows.map { r -> buildJsonObject { put("k", num(r.strike)); r.call?.let { put("c", side(it)) }; r.put?.let { put("p", side(it)) } } }))
     }
     private fun chainOf(j: JsonElement): OptionChain { val o = j.jsonObject
         return OptionChain(o["u"]?.str?.let(Underlying::valueOf), o["ltp"]?.dec, o["ex"]!!.jsonArray.map { LocalDate.parse(it.str) }, LocalDate.parse(o.s("sel")),
-            o["rows"]!!.jsonArray.map { r -> val x = r.jsonObject; OptionRow(x["k"]!!.dec, x["c"]?.let(::sideOf), x["p"]?.let(::sideOf)) }, Instant.ofEpochMilli(o["t"]!!.jsonPrimitive.long), QuoteSource.CACHED)
+            o["rows"]!!.jsonArray.map { r -> val x = r.jsonObject; OptionRow(x["k"]!!.dec, x["c"]?.let(::sideOf), x["p"]?.let(::sideOf)) }, Instant.ofEpochMilli(o["t"]!!.jsonPrimitive.long), QuoteSource.CACHED, o["fut"]?.let(::infoOf))
     }
     private fun side(s: OptionSide) = buildJsonObject { s.info?.let { put("i", info(it)) }; put("s", s.symbol); put("q", quote(s.quote)) }
     private fun sideOf(j: JsonElement) = j.jsonObject.let { OptionSide(it["i"]?.let(::infoOf), it.s("s"), quoteOf(it["q"]!!)) }

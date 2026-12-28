@@ -132,7 +132,7 @@ class UpstoxProvider(
     }
 
     /** Quotes received while the market is (likely) closed are tagged CACHED: shown with a timestamp, never fillable. */
-    private fun sourceNow(now: Instant) = if (MarketHours.isLikelyOpen(now)) QuoteSource.LIVE else QuoteSource.CACHED
+    private fun sourceNow(now: Instant, symbol: String) = if (MarketHours.isLikelyOpen(now, symbol)) QuoteSource.LIVE else QuoteSource.CACHED
 
     // ---- instrument master: Upstox key <-> app symbol, lot size, tick, expiry ----
 
@@ -140,7 +140,7 @@ class UpstoxProvider(
     private class Row(
         val segment: String = "", val instrument_key: String = "", val trading_symbol: String? = null, val name: String? = null,
         val instrument_type: String? = null, val expiry: Long? = null, val strike_price: Double? = null, val lot_size: Int? = null,
-        val tick_size: Double? = null, val underlying_symbol: String? = null, val weekly: Boolean? = null,
+        val tick_size: Double? = null, val underlying_symbol: String? = null, val qty_multiplier: Double? = null, val weekly: Boolean? = null,
     )
     private class Master(val byKey: Map<String, InstrumentInfo>, val keyOf: Map<String, String>, val equities: List<InstrumentInfo>)
     private val masterMutex = Mutex()
@@ -148,7 +148,7 @@ class UpstoxProvider(
 
     private suspend fun master(): Master = masterMutex.withLock {
         master?.let { return it }
-        val rows = withContext(Dispatchers.IO) { listOf("NSE", "BSE").flatMap { readMasterFile(it) } }
+        val rows = withContext(Dispatchers.IO) { listOf("NSE", "BSE").flatMap { readMasterFile(it) } + runCatching { readMasterFile("MCX") }.getOrDefault(emptyList()) } // no MCX file: no commodities, the rest still works
         val byKey = HashMap<String, InstrumentInfo>(); val keyOf = HashMap<String, String>()
         INDEX_KEYS.forEach { (u, k) -> keyOf[u.indexSymbol] = k }
         for (r in rows) r.toInfo()?.let { byKey[r.instrument_key] = it; keyOf[it.symbol] = r.instrument_key }
@@ -173,13 +173,15 @@ class UpstoxProvider(
         return GZIPInputStream(file.inputStream().buffered()).use { input ->
             json.decodeToSequence(input, Row.serializer(), DecodeSequenceMode.ARRAY_WRAPPED).filter { r ->
                 (r.segment == "NSE_EQ" && r.instrument_type == "EQ") ||
-                    ((r.segment == "NSE_FO" || r.segment == "BSE_FO") && r.underlying_symbol in wanted && r.instrument_type in setOf("FUT", "CE", "PE"))
+                    ((r.segment == "NSE_FO" || r.segment == "BSE_FO") && r.underlying_symbol in wanted && r.instrument_type in setOf("FUT", "CE", "PE")) ||
+                    (r.segment == "MCX_FO" && r.underlying_symbol in Commodity.NAMES && r.instrument_type in setOf("FUT", "CE", "PE"))
             }.toList()
         }
     }
 
     private fun Row.toInfo(): InstrumentInfo? {
-        val lot = lot_size?.takeIf { it > 0 } ?: return null
+        // On MCX lot_size is unreliable (GOLD says 1, ZINC 5): qty_multiplier is the units a lot's P&L moves by.
+        val lot = (if (segment == "MCX_FO") qty_multiplier?.toInt() else lot_size)?.takeIf { it > 0 } ?: return null
         val tick = tick_size?.takeIf { it > 0 }?.let { BigDecimal.valueOf(it).movePointLeft(2).stripTrailingZeros() } ?: return null // Upstox ticks are in paise
         if (segment == "NSE_EQ") {
             val ts = trading_symbol ?: return null
@@ -198,7 +200,7 @@ class UpstoxProvider(
     // ---- MarketDataProvider ----
 
     override suspend fun quotes(symbols: List<String>): Result<List<MarketQuote>> = runCatching {
-        val now = clock(); val src = sourceNow(now)
+        val now = clock()
         val needsMaster = symbols.any { s -> INDEX_KEYS.none { it.first.indexSymbol == s } }
         val keyOf = if (needsMaster) master().keyOf else INDEX_KEYS.associate { it.first.indexSymbol to it.second }
         val symOf = symbols.distinct().mapNotNull { s -> keyOf[s]?.let { it to s } }.toMap()
@@ -212,7 +214,7 @@ class UpstoxProvider(
                 val ohlc = v["ohlc"].obj(); val depth = v["depth"].obj()
                 fun best(side: String) = ((depth?.get(side) as? JsonArray)?.firstOrNull().obj())?.get("price").dec()?.takeIf { it.signum() > 0 }
                 MarketQuote(sym, ltp, ohlc?.get("open").dec(), ohlc?.get("high").dec(), ohlc?.get("low").dec(), prev, ch, pct(ch, prev),
-                    best("buy"), best("sell"), v["volume"].lng(), v["oi"].lng()?.takeIf { it > 0 }, null, now, src)
+                    best("buy"), best("sell"), v["volume"].lng(), v["oi"].lng()?.takeIf { it > 0 }, null, now, sourceNow(now, sym))
             }
         }
     }
@@ -244,7 +246,7 @@ class UpstoxProvider(
         val selected = expiry ?: expiries.firstOrNull() ?: throw ProviderException("Upstox lists no ${underlying.displayName} option expiries", ProviderException.Kind.UNSUPPORTED)
         val data = getJson("/v2/option/chain", mapOf("instrument_key" to indexKey(underlying), "expiry_date" to selected.toString()))["data"] as? JsonArray
             ?: throw ProviderException("Option chain not available for ${underlying.displayName}", ProviderException.Kind.UNSUPPORTED)
-        val now = clock(); val src = sourceNow(now)
+        val now = clock(); val src = sourceNow(now, underlying.indexSymbol)
         val entries = data.mapNotNull { it.obj() }
         val spot = entries.firstNotNullOfOrNull { it["underlying_spot_price"].dec() }
         fun side(o: JsonObject?): OptionSide? {
@@ -265,6 +267,15 @@ class UpstoxProvider(
         val atm = spot?.let { s -> rows.indices.minByOrNull { (rows[it].strike - s).abs() } } ?: (rows.size / 2)
         val window = rows.subList((atm - strikesEachSide).coerceAtLeast(0), (atm + strikesEachSide + 1).coerceAtMost(rows.size))
         OptionChain(underlying, spot, expiries, selected, window, now, src)
+    }
+
+    private suspend fun mcxContracts() = master().byKey.values.filter { com.papertrade.core.Mcx.isMcx(it.symbol) }
+
+    override suspend fun commodityFutures() = runCatching { nearCommodityFutures(mcxContracts(), clock().atZone(MarketHours.IST).toLocalDate())
+        .ifEmpty { throw ProviderException("Upstox lists no commodity futures", ProviderException.Kind.UNSUPPORTED) } }
+
+    override suspend fun commodityChain(commodity: Commodity, expiry: LocalDate?, strikesEachSide: Int) = runCatching {
+        commodityChainFrom(commodity, mcxContracts(), expiry, strikesEachSide, clock(), ::quotes)
     }
 
     override suspend fun candles(symbol: String, interval: CandleInterval, lookbackDays: Long) = runCatching {
@@ -298,10 +309,10 @@ class UpstoxProvider(
                 ?: throw ProviderException("Upstox did not return a live-feed address")
             val last = HashMap<String, MarketQuote>()
             streamSession(url, symOf.keys).collect { ticks ->
-                val now = clock(); val src = sourceNow(now)
+                val now = clock()
                 ticks.forEach { (key, t) ->
                     val sym = symOf[key] ?: return@forEach
-                    UpstoxFeed.merge(last[sym], sym, t, now, src)?.let { q -> last[sym] = q; emit(q) }
+                    UpstoxFeed.merge(last[sym], sym, t, now, sourceNow(now, sym))?.let { q -> last[sym] = q; emit(q) }
                 }
             }
         }

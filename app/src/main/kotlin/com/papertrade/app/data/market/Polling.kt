@@ -20,13 +20,14 @@ internal fun pollingQuoteStream(
 ): Flow<MarketQuote> = flow {
     var backoff = intervalMs
     var haveCloseSnapshot = false
+    fun anyOpen() = clock().let { now -> symbols.any { MarketHours.isLikelyOpen(now, it) } }
     while (true) {
         // Market closed: one snapshot of the last prices is enough; don't spend the quota re-reading them.
-        if (!MarketHours.isLikelyOpen(clock())) {
+        if (!anyOpen()) {
             if (haveCloseSnapshot) { delay(60_000); continue }
         } else haveCloseSnapshot = false
         val r = fetch(symbols.toList())
-        if (r.isSuccess) { r.getOrThrow().forEach { emit(it) }; backoff = intervalMs; haveCloseSnapshot = !MarketHours.isLikelyOpen(clock()) }
+        if (r.isSuccess) { r.getOrThrow().forEach { emit(it) }; backoff = intervalMs; haveCloseSnapshot = !anyOpen() }
         else {
             val k = (r.exceptionOrNull() as? ProviderException)?.kind
             backoff = when (k) {
@@ -43,8 +44,9 @@ internal fun pollingQuoteStream(
 /**
  * Live prices from a provider's WebSocket while the market is open, with REST as the safety net. [session] opens one
  * socket for [symbols] and emits quotes until it closes or fails; REST polling then covers a retry window (15 s, doubling
- * per failure up to 5 min) before the socket is tried again. While the market is closed there is nothing to stream, so one
- * REST snapshot a minute is enough.
+ * per failure up to 5 min) before the socket is tried again. While every symbol's market is closed there is nothing to stream,
+ * so one REST snapshot a minute is enough. In the evening only MCX is open: the socket still carries every symbol (shut ones
+ * just stay quiet), but REST re-reads only the open ones.
  */
 internal fun streamingQuoteStream(
     symbols: Set<String>,
@@ -57,7 +59,7 @@ internal fun streamingQuoteStream(
     if (symbols.isEmpty()) return@flow
     var retryMs = STREAM_RETRY_MS
     while (true) {
-        if (!MarketHours.isLikelyOpen(clock())) {
+        if (openNow(symbols, clock()).isEmpty()) {
             fetch(symbols.toList()).onSuccess { it.forEach { q -> emit(q) } }
             delay(60_000); continue
         }
@@ -71,10 +73,14 @@ internal fun streamingQuoteStream(
         }
         // Socket closed or failed: poll REST until the next attempt, backing off so a broken socket isn't hammered.
         val until = clock().plusMillis(retryMs)
-        while (clock() < until) { fetch(symbols.toList()).onSuccess { it.forEach { q -> emit(q) } }; delay(pollIntervalMs()) }
+        var ask = symbols.toList() // all of them once, then the ones still trading
+        while (clock() < until) { if (ask.isNotEmpty()) fetch(ask).onSuccess { it.forEach { q -> emit(q) }; ask = openNow(symbols, clock()) }; delay(pollIntervalMs()) }
         retryMs = (retryMs * 2).coerceAtMost(5 * 60_000L)
     }
 }
+
+/** The symbols whose exchange is likely open at [now]. */
+internal fun openNow(symbols: Collection<String>, now: Instant) = symbols.filter { MarketHours.isLikelyOpen(now, it) }
 
 private const val STREAM_RETRY_MS = 15_000L
 

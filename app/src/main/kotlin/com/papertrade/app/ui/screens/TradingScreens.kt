@@ -240,8 +240,7 @@ private fun NoOrdersArt() = androidx.compose.foundation.Canvas(Modifier.size(160
 @Composable
 private fun OrderRow(vm: AppVM, o: Order, q: com.papertrade.app.data.market.MarketQuote?, onClick: () -> Unit) {
     val info = vm.info(o.instrumentId); val ink = titleInk(); val sub = subInk(); val label = SpanStyle(fontSize = 12.sp); val fo = info?.expiry != null
-    // Demo symbols are "DEMO:…": tag the exchange the real contract trades on.
-    val exchange = o.instrumentId.substringBefore(':').takeIf { it != "DEMO" } ?: if (info?.underlying == "SENSEX") "BSE" else "NSE"
+    val exchange = Fmt.exchange(o.instrumentId, info?.underlying, fo)
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp).testTag("order_${o.id}")) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(posTitle(o.instrumentId, info), fontSize = 16.sp, lineHeight = 22.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -263,7 +262,7 @@ private fun OrderRow(vm: AppVM, o: Order, q: com.papertrade.app.data.market.Mark
         }
         Row(Modifier.padding(top = 6.5.dp, bottom = 19.dp), horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
             if (o.side == Side.BUY) Chip("BUY", AssetGain, gainTint()) else Chip("SELL", AssetLoss, lossTint())
-            Chip(if (fo) "CF" else "Delivery", ChipInk, cfTint()); Chip(if (fo) "$exchange FO" else exchange, ChipInk, cfTint())
+            Chip(if (fo) "CF" else "Delivery", ChipInk, cfTint()); Chip(exchange, ChipInk, cfTint())
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
